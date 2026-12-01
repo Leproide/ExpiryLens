@@ -155,10 +155,12 @@ class AppReleaseWorker(ctx: Context, params: WorkerParameters): CoroutineWorker(
             val pkg=ctx.packageManager.getPackageArchiveInfo(tmp.path,0)
             require(pkg?.packageName==ctx.packageName && pkg.versionName==tag.removePrefix("v"))
             // Defense in depth (Android also refuses it): never offer an APK
+            // that is unsigned, whose signature cannot be read, or that is
             // signed by a different certificate than the installed app.
             val downloaded=signerDigests(ctx,tmp.path)
-            if (downloaded.isNotEmpty() && downloaded.intersect(signerDigests(ctx,null)).isEmpty())
-                throw SecurityException("signer mismatch")
+            val mine=signerDigests(ctx,null)
+            if (downloaded.isEmpty() || mine.isEmpty() || downloaded.intersect(mine).isEmpty())
+                throw SecurityException("signer missing or mismatch")
             java.nio.file.Files.move(tmp.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             prefs.edit().putString("hash",digest).putString("ready",tag).putString("status",ST_DOWNLOADED).apply()
         } finally { http.disconnect(); tmp.delete() }

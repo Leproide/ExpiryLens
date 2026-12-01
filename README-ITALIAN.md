@@ -78,8 +78,43 @@ manifest di release firmato**. Un `.env` già presente viene riutilizzato. Sull'
 viene pianificato nulla: il container si aggiorna da solo (vedi sotto); la vecchia
 attività `ExpiryLens-…` o riga cron lasciata dalla 0.7.x viene rimossa da sola.
 
-Per esporre il server su Internet usa un reverse proxy HTTPS e imposta
-`TRUST_PROXY=true` se invia `X-Real-IP`. In LAN funziona anche in HTTP, ma senza cifratura.
+Alla fine l'installatore registra l'autenticatore della console (vedi
+[Autenticatore](#autenticatore-totp)): inquadra il QR code con l'app e inserisci un codice.
+Senza terminale interattivo, o se annulli, stampa il comando da eseguire dopo. Come
+raggiungere il server dalla LAN, da una VPN o da una VPS con HTTPS:
+[Esposizione](#esposizione-locale-lan-vpn-vps).
+
+## Autenticatore (TOTP)
+
+Dalla 0.9.0 una sessione della console richiede **nome utente, password e un codice a
+6 cifre** di un'app di autenticazione (Aegis, 2FAS, Google Authenticator, ...). Non c'è
+altro modo di accedere a `/admin/*`: HTTP Basic non è accettato e il token di un
+telefono non è una credenziale amministrativa. Finché non registri un autenticatore,
+l'accesso alla console è disattivato.
+
+L'autenticatore si registra **solo dall'host**, da chi controlla Docker su quella
+macchina. `deploy.py install`/`update` (e gli installatori) lo fanno per te se non è
+ancora registrato; a mano, da qualsiasi cartella:
+
+```sh
+docker exec -it expirylens-expirylens-1 python /opt/expirylens/bundle/adminctl.py totp setup    # prima volta: mostra chiave, URI e QR code, poi chiede un codice
+docker exec -it expirylens-expirylens-1 python /opt/expirylens/bundle/adminctl.py totp status   # configurato o no (non mostra mai la chiave)
+docker exec -it expirylens-expirylens-1 python /opt/expirylens/bundle/adminctl.py totp reset    # telefono perso: nuovo autenticatore, sessioni della console chiuse
+```
+
+- La chiave viene salvata solo dopo che un codice valido la conferma, e quel codice non
+  serve per entrare: aspetta il successivo. Ogni codice vale una volta sola.
+- `setup`/`reset` chiudono tutte le sessioni della console e annullano i codici di
+  abbinamento non usati. **I telefoni abbinati non sono toccati**: tengono il loro token e
+  non devono inserire codici.
+- La chiave è salvata in `data/inventory.sqlite`: proteggi i backup di `data/` come il `.env`.
+- Il nome del container è quello creato dall'installatore (lo vedi con `docker ps`).
+  Con un tuo compose: `docker compose exec expirylens python /opt/expirylens/bundle/adminctl.py totp setup`.
+- **Aggiornamento dalla 0.8.x**: il container può installare da solo il codice 0.9.0, ma il
+  comando richiede l'immagine 0.9.0. Esegui `deploy.py update` (vedi [Aggiornamenti](#aggiornamenti)),
+  poi `setup` (l'aggiornatore 0.8.x che esegue questo primo aggiornamento non conosce ancora
+  il TOTP; dalla 0.9.0 in poi è `deploy.py` stesso a proporre la registrazione). Fino ad allora
+  la pagina di accesso della console mostra queste istruzioni.
 
 ## Docker senza installatore
 
@@ -94,23 +129,60 @@ Compose semplice invece, in una cartella vuota:
    (`ghcr.io/leproide/expirylens@sha256:…`, fissato per digest).
 3. Solo Linux: `mkdir -p data app && sudo chown -R 10001:10001 data app`
    (il container gira come uid 10001).
-4. `docker compose up -d`, poi apri `PUBLIC_URL` (oppure `http://127.0.0.1:65088`).
+4. `docker compose up -d`, poi `docker compose exec expirylens python /opt/expirylens/bundle/adminctl.py totp setup`
+   (vedi [Autenticatore](#autenticatore-totp)) e apri `PUBLIC_URL` (oppure `http://127.0.0.1:65088`).
 
 Dai sorgenti: `scripts/test-local.ps1` (Windows) o `scripts/test-local.sh` (Linux)
 compila l'immagine in locale e la avvia con le stesse protezioni e gli stessi bind mount.
 
-## Reverse proxy (HTTPS)
+## Esposizione: locale, LAN, VPN, VPS
 
-Esempi pronti da adattare: [Apache](examples/apache-expirylens.conf) e
-[nginx](examples/nginx-expirylens.conf). Dietro un proxy sullo stesso host usa
-`BIND_ADDRESS=127.0.0.1`, `PUBLIC_URL=https://tuo.host`, `TRUST_PROXY=true`
-(il proxy invia `X-Real-IP`; non attivare mai `TRUST_PROXY` se la porta è
-raggiungibile direttamente). Consenti richieste di almeno 25 MB (pacchetti di
-aggiornamento) e timeout lunghi (download dei cataloghi sui telefoni).
+Dentro il container il server ascolta sempre su `0.0.0.0:8000`: è voluto, Docker ne
+ha bisogno per pubblicare la porta. **Chi può raggiungerlo** lo decidono
+`BIND_ADDRESS` e `BIND_PORT` nel `.env` (il lato host della porta) e `PUBLIC_URL`,
+l'indirizzo scritto nel QR di abbinamento. ExpiryLens è pensato per la rete di casa,
+raggiungibile da fuori tramite VPN; pubblicarlo su internet richiede HTTPS e una
+revisione di sicurezza della tua configurazione.
 
-> Windows + WSL2 con `networkingMode=mirrored`: le porte pubblicate rispondono da
+**Solo questo computer** (console sul PC, niente telefoni):
+
+```ini
+BIND_ADDRESS=127.0.0.1
+BIND_PORT=65088
+PUBLIC_URL=http://127.0.0.1:65088
+```
+
+**LAN e VPN** (predefinito dell'installatore; telefoni a casa o tramite la tua VPN):
+
+```ini
+BIND_ADDRESS=0.0.0.0
+BIND_PORT=65088
+PUBLIC_URL=http://192.168.1.10:65088
+```
+
+`PUBLIC_URL` deve essere un indirizzo che i telefoni raggiungono sia a casa sia dalla
+VPN (l'indirizzo LAN, se la VPN instrada la rete di casa). In LAN il traffico è HTTP
+in chiaro; da fuori lo cifra la VPN.
+
+**VPS con HTTPS**, nginx o Apache sulla stessa macchina:
+
+```ini
+BIND_ADDRESS=127.0.0.1
+BIND_PORT=65088
+PUBLIC_URL=https://expiry.example.com
+TRUST_PROXY=true
+```
+
+Il proxy inoltra a `http://127.0.0.1:65088`, come negli esempi per
+[nginx](examples/nginx-expirylens.conf) e [Apache](examples/apache-expirylens.conf);
+sostituisci `expiry.example.com` e i percorsi dei certificati. `TRUST_PROXY=true` fa
+leggere al server l'indirizzo del client da `X-Real-IP` (inviato da entrambi gli
+esempi): attivalo solo con la porta legata a `127.0.0.1`. Consenti richieste da almeno
+25 MB (pacchetti di aggiornamento) e timeout lunghi (download dei cataloghi dai telefoni).
+
+> Windows + WSL2 in `networkingMode=mirrored`: le porte pubblicate rispondono da
 > `localhost` e dagli altri dispositivi, ma non dal PC stesso sul proprio indirizzo
-> di LAN. Prova da un altro dispositivo.
+> LAN. Prova da un altro dispositivo.
 
 ## Android
 
@@ -198,8 +270,10 @@ Pubblicazione: vedi [RELEASING.md](RELEASING.md).
 
 ## Sicurezza
 
-- Console: cookie di sessione (HttpOnly, SameSite=Strict, Secure in HTTPS), header anti-CSRF,
-  10 login falliti ogni 15 minuti per indirizzo, Content-Security-Policy restrittiva. Senza
+- Console: nome utente, password e codice TOTP monouso (registrato solo dall'host, vedi
+  [Autenticatore](#autenticatore-totp)); le API amministrative accettano solo quella sessione
+  (niente HTTP Basic, niente token dei telefoni). Cookie di sessione (HttpOnly,
+  SameSite=Strict, Secure in HTTPS), header anti-CSRF, 10 login falliti ogni 15 minuti per indirizzo, Content-Security-Policy restrittiva. Senza
   reverse proxy, Docker Desktop mostra tutti i client con lo stesso indirizzo del gateway,
   quindi il limite vale per tutti insieme.
 - Codici di abbinamento, aggiornamenti e ripristini richiedono di nuovo la password e
@@ -207,7 +281,10 @@ Pubblicazione: vedi [RELEASING.md](RELEASING.md).
 - Container: filesystem di root in sola lettura, nessuna capability, `no-new-privileges`,
   utente non privilegiato (uid 10001).
 - Aggiornamenti: firme Ed25519 (impronta della chiave indicata in ogni release),
-  immagine fissata per digest, certificato APK verificato in CI e sul telefono.
+  immagine fissata per digest, certificato APK verificato in CI e sul telefono (un APK
+  senza firma leggibile, o firmato con un altro certificato, non viene proposto).
+- Telefoni: un token ciascuno (sul server solo il suo hash), revocabile dalla console;
+  i codici di abbinamento valgono una volta e scadono dopo 5 minuti.
 
 ### Audit
 
@@ -215,6 +292,14 @@ Revisione di sicurezza (dicembre 2026): limite ai tentativi di login,
 riconferma della password per l'abbinamento, revoca delle sessioni al cambio
 credenziali, CSP, aggiornamento delle dipendenze (pip-audit pulito), catena di
 aggiornamento firmata.
+
+0.9.0: secondo fattore (TOTP) per la console, registrabile solo dall'host; HTTP Basic con
+la sola password non apre più `/admin/*`; token dei telefoni rifiutati su `/admin/*`;
+sessioni della console della 0.8.x chiuse all'aggiornamento, token dei telefoni ancora
+validi; modulo di accesso vuoto; il controllo aggiornamenti Android ora rifiuta anche gli
+APK con firma assente o illeggibile (prima solo quelli con un altro certificato). Provato:
+pacchetti alterati (firma, un byte, file in più o mancante, path traversal, manifest
+modificato) e file installati modificati vengono rifiutati da updater e launcher.
 
 ## Licenza
 

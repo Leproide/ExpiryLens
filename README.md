@@ -78,9 +78,41 @@ in a signed release manifest**. An existing `.env` is reused. Nothing is
 scheduled on the host: the container updates itself (see below); an old
 `ExpiryLens-…` scheduled task or cron line left by 0.7.x is removed automatically.
 
-To expose the server on the Internet use an HTTPS reverse proxy and set
-`TRUST_PROXY=true` if it sends `X-Real-IP`. On the LAN, plain HTTP works but is
-not encrypted.
+At the end the installer registers the console authenticator (see
+[Authenticator](#authenticator-totp)): scan the QR code with the app and type a code.
+Without a terminal, or if you cancel, it prints the command to run later. How to
+reach the server from the LAN, a VPN or a VPS with HTTPS:
+[Exposure](#exposure-local-lan-vpn-vps).
+
+## Authenticator (TOTP)
+
+From 0.9.0 a console session needs **username, password and a 6-digit code** from an
+authenticator app (Aegis, 2FAS, Google Authenticator, ...). There is no other way into
+`/admin/*`: HTTP Basic is not accepted and a phone token is not an administrator
+credential. Until an authenticator is registered, console sign-in is disabled.
+
+The authenticator is registered **only from the host**, by whoever controls Docker
+there. `deploy.py install`/`update` (and the installers) do it for you when none is
+registered yet; by hand, from any folder:
+
+```sh
+docker exec -it expirylens-expirylens-1 python /opt/expirylens/bundle/adminctl.py totp setup    # first time: shows key, URI and a QR code, then asks for a code
+docker exec -it expirylens-expirylens-1 python /opt/expirylens/bundle/adminctl.py totp status   # configured or not (never shows the key)
+docker exec -it expirylens-expirylens-1 python /opt/expirylens/bundle/adminctl.py totp reset    # lost phone: new authenticator, console sessions signed out
+```
+
+- The key is saved only after a valid code confirms it, and that code cannot be used
+  to sign in: wait for the next one. Every code works once.
+- `setup`/`reset` sign out every console session and void unused pairing codes.
+  **Paired phones are not touched**: they keep their own token and need no code.
+- The key is stored in `data/inventory.sqlite`: protect backups of `data/` like `.env`.
+- The container name above is the one created by the installer (`docker ps` shows it).
+  With your own compose file: `docker compose exec expirylens python /opt/expirylens/bundle/adminctl.py totp setup`.
+- **Upgrading from 0.8.x**: the container may install 0.9.0 code by itself, but the
+  command needs the 0.9.0 image. Run `deploy.py update` (see [Updates](#updates)), then
+  `setup` (the 0.8.x updater that runs this first update does not know about TOTP yet;
+  from 0.9.0 on, `deploy.py` offers the registration itself). Until then the console
+  shows the same instructions on the sign-in page.
 
 ## Docker without the installer
 
@@ -95,19 +127,56 @@ Docker Compose instead, in an empty folder:
    (`ghcr.io/leproide/expirylens@sha256:…`, pinned by digest).
 3. Linux only: `mkdir -p data app && sudo chown -R 10001:10001 data app`
    (the container runs as uid 10001).
-4. `docker compose up -d`, then open `PUBLIC_URL` (or `http://127.0.0.1:65088`).
+4. `docker compose up -d`, then `docker compose exec expirylens python /opt/expirylens/bundle/adminctl.py totp setup`
+   (see [Authenticator](#authenticator-totp)) and open `PUBLIC_URL` (or `http://127.0.0.1:65088`).
 
 From the sources: `scripts/test-local.ps1` (Windows) or `scripts/test-local.sh`
 (Linux) builds the image locally and starts it with the same hardening and bind mounts.
 
-## Reverse proxy (HTTPS)
+## Exposure: local, LAN, VPN, VPS
 
-Ready-to-adapt examples: [Apache](examples/apache-expirylens.conf) and
-[nginx](examples/nginx-expirylens.conf). Behind a proxy on the same host use
-`BIND_ADDRESS=127.0.0.1`, `PUBLIC_URL=https://your.host`, `TRUST_PROXY=true`
-(the proxy sends `X-Real-IP`; never enable `TRUST_PROXY` when the port is
-reachable directly). Allow request bodies of at least 25 MB (update packages)
-and long timeouts (catalog downloads for phones).
+Inside the container the server always listens on `0.0.0.0:8000`: that is intended,
+Docker needs it to publish the port. **Who can reach it** is decided by
+`BIND_ADDRESS` and `BIND_PORT` in `.env` (the host side of the port) and by
+`PUBLIC_URL`, the address written in the pairing QR code. ExpiryLens is designed
+for a home network reachable from outside through a VPN; publishing it on the
+internet needs HTTPS and a security review of your own setup.
+
+**Same computer only** (console on this PC, no phones):
+
+```ini
+BIND_ADDRESS=127.0.0.1
+BIND_PORT=65088
+PUBLIC_URL=http://127.0.0.1:65088
+```
+
+**LAN and VPN** (installer default; phones at home or through your VPN):
+
+```ini
+BIND_ADDRESS=0.0.0.0
+BIND_PORT=65088
+PUBLIC_URL=http://192.168.1.10:65088
+```
+
+`PUBLIC_URL` must be an address the phones reach both at home and through the VPN
+(the LAN address, if the VPN routes the home network). Traffic is plain HTTP inside
+the LAN; the VPN encrypts it from outside.
+
+**VPS with HTTPS**, nginx or Apache on the same host:
+
+```ini
+BIND_ADDRESS=127.0.0.1
+BIND_PORT=65088
+PUBLIC_URL=https://expiry.example.com
+TRUST_PROXY=true
+```
+
+The proxy forwards to `http://127.0.0.1:65088`, as in the examples for
+[nginx](examples/nginx-expirylens.conf) and [Apache](examples/apache-expirylens.conf);
+replace `expiry.example.com` and the certificate paths. `TRUST_PROXY=true` makes the
+server read the client address from `X-Real-IP` (sent by both examples): enable it
+only when the port is bound to `127.0.0.1`. Allow request bodies of at least 25 MB
+(update packages) and long timeouts (catalog downloads for phones).
 
 > Windows + WSL2 in `networkingMode=mirrored`: published ports answer from
 > `localhost` and from other devices, but not from the PC itself on its own LAN
@@ -196,8 +265,10 @@ Releases: see [RELEASING.md](RELEASING.md).
 
 ## Security
 
-- Admin console: session cookie (HttpOnly, SameSite=Strict, Secure on HTTPS), CSRF header,
-  10 failed logins per 15 minutes per address, strict Content-Security-Policy. Without a
+- Admin console: username, password and a single-use TOTP code (registered only from the
+  host, see [Authenticator](#authenticator-totp)); the administrative API accepts only that
+  session (no HTTP Basic, no phone tokens). Session cookie (HttpOnly, SameSite=Strict,
+  Secure on HTTPS), CSRF header, 10 failed logins per 15 minutes per address, strict Content-Security-Policy. Without a
   reverse proxy, Docker Desktop shows every client with the same gateway address, so the
   limit applies to all of them together.
 - Pairing codes, code updates and rollbacks require the administrator password again and
@@ -205,13 +276,24 @@ Releases: see [RELEASING.md](RELEASING.md).
 - Container: read-only root filesystem, all capabilities dropped, `no-new-privileges`,
   unprivileged user (uid 10001).
 - Updates: Ed25519 signatures (release key fingerprint printed in every release),
-  image pinned by digest, APK certificate pinned in CI and checked on the phone.
+  image pinned by digest, APK certificate pinned in CI and checked on the phone (an APK
+  without a readable signature, or signed by another certificate, is not offered).
+- Phones: one token each (stored server-side as a hash), revocable from the console;
+  pairing codes are single use and expire after 5 minutes.
 
 ### Audit
 
 Security review (December 2026): login rate limiting, re-authentication
 for pairing, session revocation on credential change, CSP, dependency upgrades
 (pip-audit clean), signed update chain.
+
+0.9.0: second factor (TOTP) for the console, registered only from the host; HTTP Basic
+with the password alone no longer opens `/admin/*`; phone tokens refused on `/admin/*`;
+console sessions from 0.8.x ended at the upgrade while phone tokens stay valid; empty
+sign-in form; Android update check now refuses APKs whose signature is missing or
+unreadable (before it only refused a different certificate). Tested: altered packages
+(signature, one byte, extra/missing file, path traversal, edited manifest) and changed
+installed files are refused by the updater and the launcher.
 
 ## License
 

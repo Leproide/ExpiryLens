@@ -143,3 +143,26 @@ def test_configure_writes_env(deploy, tmp_path, monkeypatch):
         assert (tmp_path / '.env').stat().st_mode & 0o777 == 0o600
     deploy.configure(tmp_path)  # existing .env is reused, not rewritten
     assert (tmp_path / '.env').read_text(encoding='utf-8') == env
+
+
+@pytest.mark.parametrize('status,interactive,setup_rc,expected,setup_called', [
+    (0, True, 0, True, False),     # already configured: nothing to do
+    (1, False, 0, False, False),   # not configured, no terminal: print the command
+    (1, True, 0, True, True),      # not configured, terminal: register it now
+    (1, True, 1, False, True),     # cancelled / wrong codes: print the command
+    (127, True, 0, False, False),  # container or adminctl.py missing: print the command
+])
+def test_ensure_totp(deploy, tmp_path, capsys, status, interactive, setup_rc, expected, setup_called):
+    calls = []
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=status if cmd[-1] == 'status' else setup_rc, stdout='')
+    with patch.object(deploy.subprocess, 'run', run):
+        assert deploy.ensure_totp(tmp_path, 'image@sha256:' + '0' * 64, interactive=interactive) is expected
+    assert calls[0][-6:] == ['-T', 'expirylens', 'python', '/opt/expirylens/bundle/adminctl.py', 'totp', 'status']
+    setup = [c for c in calls if c[-1] == 'setup']
+    assert bool(setup) is setup_called
+    if setup:
+        assert '-T' not in setup[0] and setup[0][-5:] == ['expirylens', 'python', '/opt/expirylens/bundle/adminctl.py', 'totp', 'setup']
+    out = capsys.readouterr().out
+    assert ('adminctl.py totp setup' in out) is (not expected)

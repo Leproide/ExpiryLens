@@ -29,7 +29,9 @@ SUPPORTED = ("en", "it")
 
 MESSAGES = {
     "en": {
-        "bad_credentials": "Invalid credentials",
+        "bad_credentials": "Wrong username, password or authenticator code",
+        "totp_not_configured": "Console sign-in is disabled until the authenticator is configured on the host: docker exec -it expirylens-expirylens-1 python /opt/expirylens/bundle/adminctl.py totp setup (see the README, section Authenticator).",
+        "totp_needs_image": "Console sign-in is disabled until the authenticator is configured. This container image is older than 0.9.0: on the host first update the image (deploy.py update, see the README), then run: docker exec -it expirylens-expirylens-1 python /opt/expirylens/bundle/adminctl.py totp setup",
         "session_expired": "Invalid credentials or session expired",
         "too_many_attempts": "Too many failed attempts. Try again in a few minutes.",
         "reauth_required": "Enter the administrator password again to confirm.",
@@ -80,7 +82,9 @@ MESSAGES = {
         "off_record_format": "Invalid OFF record format",
     },
     "it": {
-        "bad_credentials": "Credenziali non valide",
+        "bad_credentials": "Nome utente, password o codice dell'autenticatore errati",
+        "totp_not_configured": "L'accesso alla console è disattivato finché l'autenticatore non viene configurato sull'host: docker exec -it expirylens-expirylens-1 python /opt/expirylens/bundle/adminctl.py totp setup (vedi il README, sezione Autenticatore).",
+        "totp_needs_image": "L'accesso alla console è disattivato finché l'autenticatore non viene configurato. L'immagine di questo container è precedente alla 0.9.0: sull'host aggiorna prima l'immagine (deploy.py update, vedi il README), poi esegui: docker exec -it expirylens-expirylens-1 python /opt/expirylens/bundle/adminctl.py totp setup",
         "session_expired": "Credenziali non valide o sessione scaduta",
         "too_many_attempts": "Troppi tentativi falliti. Riprova tra qualche minuto.",
         "reauth_required": "Inserisci di nuovo la password amministratore per confermare.",

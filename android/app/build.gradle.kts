@@ -19,7 +19,7 @@ val hasSigning = listOf(ksPath, ksPassword, ksAlias, ksKeyPassword).all { !it.is
 android {
     namespace = "org.expirylens"
     compileSdk = 35
-    defaultConfig { applicationId = "org.expirylens"; minSdk = 26; targetSdk = 35; versionCode = 14; versionName = "0.8.1" }
+    defaultConfig { applicationId = "org.expirylens"; minSdk = 26; targetSdk = 35; versionCode = 15; versionName = "0.9.0" }
     signingConfigs {
         if (hasSigning) {
             create("release") {

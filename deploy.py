@@ -104,6 +104,9 @@ MESSAGES = {
         "up_to_date": "Server up to date: {tag}",
         "label_mismatch": "The image version does not match the release",
         "running": "Server running: {tag}",
+        "totp_hint": "Console sign-in needs the authenticator and it is not registered yet. On this host run:\n  {command} setup",
+        "totp_setup": "No authenticator registered yet: without it nobody can sign in to the console. Register it now.",
+        "totp_unknown": "Could not check the console authenticator ({error}). If it is not registered yet, on this host run:\n  {command} setup",
         "rollback": "Start failed: previous image restored.",
         "legacy_removed": "Removed the old scheduled task {name}: updates now run only by hand.",
         "legacy_failed": "Could not remove the old scheduled task {name} ({error}): delete it by hand.",
@@ -134,6 +137,9 @@ MESSAGES = {
         "up_to_date": "Server aggiornato: {tag}",
         "label_mismatch": "La versione dell'immagine non corrisponde alla release",
         "running": "Server attivo: {tag}",
+        "totp_hint": "Per accedere alla console serve l'autenticatore e non è ancora registrato. Su questo host esegui:\n  {command} setup",
+        "totp_setup": "Nessun autenticatore registrato: senza, nessuno può accedere alla console. Registralo adesso.",
+        "totp_unknown": "Impossibile verificare l'autenticatore della console ({error}). Se non è ancora registrato, su questo host esegui:\n  {command} setup",
         "rollback": "Avvio fallito: ripristinata l'immagine precedente.",
         "legacy_removed": "Rimossa la vecchia attività pianificata {name}: gli aggiornamenti ora si fanno solo a mano.",
         "legacy_failed": "Impossibile rimuovere la vecchia attività pianificata {name} ({error}): cancellala a mano.",
@@ -438,6 +444,38 @@ def deploy(root, tag, ref, local=False):
     return True
 
 
+ADMINCTL = ["python", "/opt/expirylens/bundle/adminctl.py", "totp"]
+TOTP_COMMAND = "docker exec -it expirylens-expirylens-1 " + " ".join(ADMINCTL)
+
+
+def ensure_totp(root, ref, interactive=None):
+    """Without an authenticator nobody can sign in to the console: register it now.
+
+    Runs adminctl.py inside the running container as its own user (docker
+    exec default). Never fails the deployment: on any problem it prints the
+    command to run by hand. Returns True when an authenticator is configured."""
+    args = ["docker", "compose", "-p", "expirylens", "--project-directory", str(root),
+            "--env-file", str(root / ".env"), "-f", str(root / ".expirylens" / "compose.yaml")]
+    env = dict(os.environ, EXPIRYLENS_IMAGE=ref)
+    status = subprocess.run(args + ["exec", "-T", "expirylens"] + ADMINCTL + ["status"], env=env, cwd=root,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if status.returncode == 0:
+        return True
+    if status.returncode != 1:  # container not running, image without adminctl.py, ...
+        print(t("totp_unknown", command=TOTP_COMMAND, error="exit " + str(status.returncode)))
+        return False
+    if interactive is None:
+        interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    if not interactive:
+        print(t("totp_hint", command=TOTP_COMMAND))
+        return False
+    print(t("totp_setup"))
+    done = subprocess.run(args + ["exec", "expirylens"] + ADMINCTL + ["setup"], env=env, cwd=root).returncode == 0
+    if not done:
+        print(t("totp_hint", command=TOTP_COMMAND))
+    return done
+
+
 def install_updater(root, release):
     """Replace .expirylens/deploy.py with the signed copy of the release."""
     entry = root / ".expirylens" / "deploy.py"
@@ -504,6 +542,7 @@ def main():
             version(tag)
             configure(root)
             deploy(root, tag, "expirylens-test:" + tag, local=True)
+            ensure_totp(root, "expirylens-test:" + tag)
             # The local updater replaces any older copy (kept as deploy.py.prev).
             current = Path(__file__).resolve()
             if current != entry.resolve():
@@ -529,6 +568,7 @@ def main():
             if not seen or version(release["tag"]) > version(seen):
                 atomic(meta / "state.json", json.dumps({"max_version": release["tag"]}))
             install_updater(root, release)
+            ensure_totp(root, release["image"])
 
 
 if __name__ == "__main__":

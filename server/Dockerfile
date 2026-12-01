@@ -20,7 +20,7 @@ RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r /opt/expi
  && chown app:app /data /app
 
 COPY update.pub /etc/expirylens/update.pub
-COPY app.py catalog_update.py off_feed.py i18n.py version.py package.py launcher.py selfupdate.py \
+COPY app.py catalog_update.py off_feed.py i18n.py version.py package.py launcher.py selfupdate.py totp.py adminctl.py \
      index.html console.js requirements.lock /opt/expirylens/bundle/
 ARG VERSION=dev
 RUN printf '%s\n' "$VERSION" > /etc/expirylens/image-version && chmod -R a=rX /opt/expirylens /etc/expirylens

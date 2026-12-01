@@ -53,7 +53,8 @@ VERSION_RE = re.compile(r'(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})')
 FILE_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]{0,99}')
 # Files of a server package (and of the image bundle, see server/Dockerfile).
 RUNTIME_FILES = ('app.py', 'catalog_update.py', 'off_feed.py', 'i18n.py', 'version.py', 'package.py',
-                 'launcher.py', 'selfupdate.py', 'index.html', 'console.js', 'requirements.lock')
+                 'launcher.py', 'selfupdate.py', 'totp.py', 'adminctl.py', 'index.html', 'console.js',
+                 'requirements.lock')
 # Python packages: requirements.lock pins every wheel by SHA-256, and the lock
 # itself is covered by the signed manifest.
 LOCK = 'requirements.lock'

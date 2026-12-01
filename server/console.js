@@ -12,7 +12,8 @@
 const I18N = {
   en: {
     'login.title': 'Sign in to the console', 'login.subtitle': 'Private management of products and expiry dates.',
-    'login.user': 'Username', 'login.password': 'Password', 'login.submit': 'Sign in', 'login.footer': 'SELF-HOSTED · No cloud account',
+    'login.user': 'Username', 'login.password': 'Password', 'login.otp': 'Authenticator code', 'login.submit': 'Sign in',
+    'login.about': 'ExpiryLens helps you keep track of products and their expiry dates.', 'login.repo': 'ExpiryLens on GitHub',
     'nav.overview': 'Overview', 'nav.catalog': 'Catalogs', 'nav.inventory': 'Inventory', 'nav.custom': 'Custom products',
     'nav.devices': 'Devices', 'nav.system': 'System & updates', 'nav.logout': 'Sign out', 'footer.console': 'Admin console',
     'overview.subtitle': 'Shared inventory and server status', 'overview.items': 'Registered products',
@@ -54,7 +55,8 @@ const I18N = {
   },
   it: {
     'login.title': 'Accedi alla console', 'login.subtitle': 'Gestione privata dei prodotti e delle scadenze.',
-    'login.user': 'Nome utente', 'login.password': 'Password', 'login.submit': 'Accedi', 'login.footer': 'SELF-HOSTED · Nessun account cloud',
+    'login.user': 'Nome utente', 'login.password': 'Password', 'login.otp': 'Codice autenticatore', 'login.submit': 'Accedi',
+    'login.about': 'ExpiryLens ti aiuta a tenere traccia dei prodotti e delle loro scadenze.', 'login.repo': 'ExpiryLens su GitHub',
     'nav.overview': 'Panoramica', 'nav.catalog': 'Cataloghi', 'nav.inventory': 'Inventario', 'nav.custom': 'Prodotti personalizzati',
     'nav.devices': 'Dispositivi', 'nav.system': 'Sistema e aggiornamenti', 'nav.logout': 'Esci', 'footer.console': 'Console amministrativa',
     'overview.subtitle': 'Inventario condiviso e stato del server', 'overview.items': 'Prodotti registrati',
@@ -365,8 +367,8 @@ el('rollbackForm').onsubmit = async e => {
 async function openDash() { view(true); await renderSection(); }
 el('loginForm').onsubmit = async e => {
   e.preventDefault();
-  try { await req('/admin/login', 'POST', { username: el('user').value, password: el('password').value }); el('password').value = ''; el('loginError').textContent = ''; await openDash(); }
-  catch (e) { el('loginError').textContent = e.message; }
+  try { await req('/admin/login', 'POST', { username: el('user').value, password: el('password').value, otp: el('otp').value }); el('password').value = ''; el('otp').value = ''; el('loginError').textContent = ''; await openDash(); }
+  catch (e) { el('otp').value = ''; el('loginError').textContent = e.message; }
 };
 el('logout').onclick = async () => { try { await req('/admin/logout', 'POST'); el('qr').replaceChildren(); view(false); } catch (e) { err(e); } };
 el('refresh').onclick = refresh;

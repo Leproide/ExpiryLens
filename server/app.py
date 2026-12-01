@@ -25,6 +25,7 @@ import json
 import os
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 from collections import deque
@@ -36,12 +37,12 @@ import qrcode
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field, model_validator
 
 import i18n
 import package
 import selfupdate
+import totp
 from catalog_update import CatalogUpdater, valid as valid_ean
 from version import VERSION
 
@@ -64,6 +65,11 @@ web_updater = selfupdate.WebUpdater(busy=lambda: updater.lock.locked() or bool(u
 
 @asynccontextmanager
 async def lifespan(app):
+    if not totp_configured():
+        # No secret here: only the host command that registers the authenticator.
+        before = '' if image_has_adminctl() else 'deploy.py update (this image has no adminctl.py), then '
+        print('ExpiryLens: console login disabled until the administrator authenticator is configured. '
+              'On the host run: ' + before + TOTP_COMMAND, file=sys.stderr, flush=True)
     updater.start()
     web_updater.confirm_start()
     web_updater.start()
@@ -75,7 +81,7 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan, title='ExpiryLens', docs_url=None, redoc_url=None, openapi_url=None)
-basic = HTTPBasic(auto_error=False)
+TOTP_COMMAND = 'docker exec -it expirylens-expirylens-1 python /opt/expirylens/bundle/adminctl.py totp setup'
 
 
 @contextmanager
@@ -125,6 +131,28 @@ def init_db():
             c.execute("INSERT INTO meta VALUES('credentials',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (fingerprint,))
             if stored:
                 audit(c, 'credentials_changed', 'system', '-', f'sessions={sessions} codes={codes}')
+        # 0.9.0: console sessions need password + TOTP. Sessions opened before
+        # (password only, or HTTP Basic) and their pairing codes end here, once.
+        # Device tokens are never touched.
+        if c.execute("SELECT value FROM meta WHERE key='auth'").fetchone() is None:
+            sessions = c.execute('DELETE FROM admin_sessions').rowcount
+            codes = c.execute('DELETE FROM pairings').rowcount
+            c.execute("INSERT INTO meta VALUES('auth','2')")
+            if sessions or codes:
+                audit(c, 'auth_upgraded', 'system', '-', f'sessions={sessions} codes={codes}')
+
+
+def image_has_adminctl():
+    """Images before 0.9.0 lack adminctl.py even when the web updater installed newer code."""
+    try:
+        return package.version_tuple((web_updater.image_version or '').lstrip('v').split('-')[0]) >= (0, 9, 0)
+    except Exception:  # local builds ('dev') and runs outside the container
+        return True
+
+
+def totp_configured():
+    with db() as c:
+        return c.execute("SELECT 1 FROM meta WHERE key='totp_secret'").fetchone() is not None
 
 
 def audit(c, event, actor, ip, detail=''):
@@ -207,26 +235,16 @@ def correct_credentials(username, password):
             and hmac.compare_digest(password.encode(), PASSWORD.encode()))
 
 
-def verify_login(request, username, password):
-    attempts.check(request)
-    if not password_usable():
-        raise fail(request, 503, 'admin_password_weak')
-    if not correct_credentials(username, password):
-        attempts.failed(request)
-        raise fail(request, 401, 'bad_credentials')
-    attempts.reset(request)
+def admin(request: Request):
+    """Administrative API: only a console session opened with password + TOTP.
 
-
-def admin(request: Request, credentials: HTTPBasicCredentials | None = Depends(basic)):
-    """Returns 'basic' or 'session' (how the administrator authenticated)."""
-    if credentials:
-        verify_login(request, credentials.username, credentials.password)
-        return 'basic'
+    There is no other way in: HTTP Basic and device Bearer tokens are ignored
+    here (a device token authenticates /api/* only)."""
     token = request.cookies.get('expiry_session', '')
     if token:
         with db() as c:
             if c.execute('SELECT 1 FROM admin_sessions WHERE token=? AND expires>?', (digest(token), int(time.time()))).fetchone():
-                return 'session'
+                return True
     raise fail(request, 401, 'session_expired')
 
 
@@ -235,6 +253,7 @@ def admin(request: Request, credentials: HTTPBasicCredentials | None = Depends(b
 class Login(BaseModel):
     username: str = Field(max_length=200)
     password: str = Field(max_length=1000)
+    otp: str = Field(default='', max_length=12)
 
 
 class Reauth(BaseModel):
@@ -336,13 +355,30 @@ def console_js():
 
 @app.post('/admin/login')
 def login(p: Login, request: Request, response: Response):
+    """New console session: username, password and a TOTP code not used before."""
     csrf(request)
-    verify_login(request, p.username, p.password)
+    attempts.check(request)
+    if not password_usable():
+        raise fail(request, 503, 'admin_password_weak')
+    if not totp_configured():
+        raise fail(request, 503, 'totp_not_configured' if image_has_adminctl() else 'totp_needs_image')
     token = secrets.token_urlsafe(48)
+    password_ok = correct_credentials(p.username, p.password)
     with db() as c:
+        # The code is checked and consumed in the same write transaction that
+        # creates the session: two logins with one code cannot both succeed.
+        c.execute('BEGIN IMMEDIATE')
+        secret = c.execute("SELECT value FROM meta WHERE key='totp_secret'").fetchone()
+        last = c.execute("SELECT value FROM meta WHERE key='totp_last'").fetchone()
+        counter = totp.match(secret[0], p.otp, int(last[0]) if last else -1) if secret and password_ok else None
+        if counter is None:
+            attempts.failed(request)
+            raise fail(request, 401, 'bad_credentials')
+        c.execute("INSERT INTO meta VALUES('totp_last',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(counter),))
         c.execute('DELETE FROM admin_sessions WHERE expires<=?', (int(time.time()),))
         c.execute('INSERT INTO admin_sessions VALUES(?,?)', (digest(token), int(time.time()) + SESSION_TTL))
         audit(c, 'login', ADMIN, client_ip(request))
+    attempts.reset(request)
     response.set_cookie('expiry_session', token, max_age=SESSION_TTL, httponly=True, samesite='strict',
                         secure=PUBLIC_URL.startswith('https://'), path='/')
     return {'ok': True}
@@ -376,11 +412,8 @@ def device(request: Request):
         return row['id']
 
 
-def reauth(request, how, password):
-    """Sensitive actions from a browser session need the password again
-    (HTTP Basic requests already carry it)."""
-    if how == 'basic':
-        return
+def reauth(request, password):
+    """Sensitive actions need the administrator password again, inside the session."""
     attempts.check(request)
     if not correct_credentials(ADMIN, password or ''):
         attempts.failed(request)
@@ -389,11 +422,11 @@ def reauth(request, how, password):
 
 
 @app.post('/admin/pair')
-def create_pair(request: Request, body: Reauth | None = None, how=Depends(admin)):
+def create_pair(request: Request, body: Reauth | None = None, _=Depends(admin)):
     """One-time pairing code. A device token is a credential for someone else:
-    a browser session must confirm the administrator password first."""
+    the session must confirm the administrator password first."""
     csrf(request)
-    reauth(request, how, body.password if body else '')
+    reauth(request, body.password if body else '')
     if not PUBLIC_URL.startswith(('https://', 'http://')):
         raise fail(request, 503, 'public_url_missing')
     token = secrets.token_urlsafe(32)
@@ -402,7 +435,7 @@ def create_pair(request: Request, body: Reauth | None = None, how=Depends(admin)
     with db() as c:
         c.execute('DELETE FROM pairings WHERE expires<?', (now,))
         c.execute('INSERT INTO pairings VALUES(?,?)', (digest(token), expires))
-        audit(c, 'pair_code_issued', ADMIN, client_ip(request), 'via=' + how)
+        audit(c, 'pair_code_issued', ADMIN, client_ip(request))
     payload = json.dumps({'url': PUBLIC_URL, 'code': token}, separators=(',', ':'))
     buf = io.BytesIO()
     qrcode.make(payload).save(buf, format='PNG')
@@ -565,9 +598,9 @@ async def update_upload(request: Request, _=Depends(admin)):
 
 
 @app.post('/admin/update/install')
-def update_install(body: Install, request: Request, how=Depends(admin)):
+def update_install(body: Install, request: Request, _=Depends(admin)):
     csrf(request)
-    reauth(request, how, body.password)
+    reauth(request, body.password)
     try:
         web_updater.install(body.version, body.sha256)
     except (OSError, ValueError) as exc:
@@ -579,9 +612,9 @@ def update_install(body: Install, request: Request, how=Depends(admin)):
 
 
 @app.post('/admin/update/rollback')
-def update_rollback(body: Reauth, request: Request, how=Depends(admin)):
+def update_rollback(body: Reauth, request: Request, _=Depends(admin)):
     csrf(request)
-    reauth(request, how, body.password)
+    reauth(request, body.password)
     try:
         web_updater.rollback()
     except (OSError, ValueError) as exc:

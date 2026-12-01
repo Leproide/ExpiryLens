@@ -1,6 +1,23 @@
 <!-- ExpiryLens - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later -->
 # Changelog
 
+## 0.9.0 — 2026-12
+
+- Console: sign-in needs username, password **and a TOTP code** (authenticator app). The
+  authenticator is registered and reset only from the host with
+  `docker exec -it expirylens-expirylens-1 python /opt/expirylens/bundle/adminctl.py totp setup|reset|status`;
+  the confirmation code and every code used to sign in cannot be reused. `deploy.py install`
+  and `update` run the registration at the end when no authenticator exists (interactive
+  terminal), otherwise they print the command: a first install never locks you out.
+- `/admin/*` accepts only that session: HTTP Basic with the password alone and phone tokens are refused.
+- Upgrade: console sessions and unused pairing codes from 0.8.x end once; **paired phones keep
+  their token** (no code, no new pairing). The `totp` command needs the 0.9.0 image: run
+  `deploy.py update`, then `totp setup`. Until then the sign-in page explains what to do.
+- Sign-in form starts empty (no pre-filled `admin`), visible labels, password-manager
+  friendly; project description and link to GitHub.
+- Android: the update check also refuses an APK whose signature is missing or unreadable.
+- README: exposure modes (local, LAN/VPN, VPS with HTTPS) and authenticator commands.
+
 ## 0.8.1 — 2026-12
 
 - Installer: the first installation crashed while writing `.env` (`Path.open()` has no
