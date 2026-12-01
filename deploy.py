@@ -349,7 +349,8 @@ def configure(root):
     def quote(value):
         # Docker Compose double-quoted dotenv values support escaped dollars and quotes.
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "$$") + '"'
-    with path.open("x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
+    # Built-in open(): Path.open() has no "opener" argument. "x" never overwrites an existing .env.
+    with open(path, "x", encoding="utf-8", newline="\n", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
         for key, value in fields.items():
             f.write(key + "=" + quote(value) + "\n")
 

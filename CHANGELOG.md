@@ -1,6 +1,12 @@
 <!-- ExpiryLens - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later -->
 # Changelog
 
+## 0.8.1 — 2026-12
+
+- Installer: the first installation crashed while writing `.env` (`Path.open()` has no
+  `opener` argument). Covered by a new test.
+- CI: the release job no longer fails on the SDK license prompt (`yes` under `pipefail`).
+
 ## 0.8.0 — 2026-12
 
 - The container updates itself: signed packages (Ed25519) from GitHub releases or uploaded,

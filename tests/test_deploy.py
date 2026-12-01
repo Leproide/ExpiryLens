@@ -1,6 +1,7 @@
 # ExpiryLens tests - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later
 """deploy.py: signed release manifests, image pinning, rollback, .env preservation."""
 import json
+import os
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -127,3 +128,18 @@ def test_legacy_cron_line_removed_and_nothing_scheduled(deploy, root):
     assert calls[-1] == (['crontab', '-'], '0 1 * * * backup\n')
     source = (deploy.__file__ and open(deploy.__file__).read())
     assert 'schtasks", "/Create' not in source and '--auto-update' not in source
+
+
+def test_configure_writes_env(deploy, tmp_path, monkeypatch):
+    """Interactive install: answers end up quoted in a new .env (never overwritten)."""
+    answers = iter(['65088', 'http://192.168.1.100:65088', 'admin', 'it'])
+    monkeypatch.setattr('builtins.input', lambda prompt='': next(answers))
+    monkeypatch.setattr(deploy.getpass, 'getpass', lambda prompt='': 'pa$s"wo\\rd!1234')
+    deploy.configure(tmp_path)
+    env = (tmp_path / '.env').read_text(encoding='utf-8')
+    assert 'ADMIN_PASSWORD="pa$$s\\"wo\\\\rd!1234"\n' in env
+    assert 'PUBLIC_URL="http://192.168.1.100:65088"' in env and 'APP_LANG="it"' in env
+    if os.name != 'nt':
+        assert (tmp_path / '.env').stat().st_mode & 0o777 == 0o600
+    deploy.configure(tmp_path)  # existing .env is reused, not rewritten
+    assert (tmp_path / '.env').read_text(encoding='utf-8') == env
