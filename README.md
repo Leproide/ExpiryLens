@@ -4,6 +4,13 @@
 
 [Italiano](README-ITALIAN.md)
 
+> [!IMPORTANT]
+> **The first product catalog download takes a long time.** The server downloads
+> the Open Food Facts data, several GB, and then converts it into its own catalog.
+> The final catalog is much smaller, usually under 1 GB, but the download needs that
+> much free space temporarily. Progress is shown in the console, **Catalogs** section;
+> later food catalog updates only fetch the changes.
+
 Self-hosted shared home inventory with expiry dates. The Android app reads the
 barcode, looks the product up and proposes the expiry date read from the label;
 you confirm it and choose where the package is stored. The web console shows

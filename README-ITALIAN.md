@@ -4,6 +4,13 @@
 
 [English](README.md)
 
+> [!IMPORTANT]
+> **Il primo download del catalogo prodotti richiede molto tempo.** Il server scarica
+> i dati di Open Food Facts, svariati GB, e poi li converte nel proprio catalogo.
+> Il catalogo finale è molto più piccolo, di solito sotto 1 GB, ma durante il download
+> serve quello spazio libero temporaneo. L'avanzamento si vede nella console, sezione
+> **Cataloghi**. Per gli alimenti gli aggiornamenti successivi scaricano solo le modifiche.
+
 Inventario domestico condiviso con le scadenze, self-hosted. L'app Android legge
 il codice a barre, cerca il prodotto e propone la data letta dall'etichetta; tu
 la confermi e scegli dove conservare la confezione. La console web mostra
