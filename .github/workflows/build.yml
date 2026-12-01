@@ -1,28 +1,176 @@
-name: Build Android and test backend
-on: [push, pull_request, workflow_dispatch]
+# ExpiryLens - CI: runs ONLY for version tags vX.Y.Z (tests, then the signed
+# release). Pushing commits does not start any build. It can also be started
+# by hand from the Actions tab (tests only, nothing is published).
+# Author: https://github.com/Leproide
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Release secrets (Settings > Secrets and variables > Actions), used ONLY by
+# the "release" job; a tag fails if any is missing:
+#   EXPIRYLENS_UPDATE_KEY        content of keys-backup/update.key
+#   EXPIRYLENS_KEYSTORE_BASE64   base64 of keys-backup/expirylens-release.p12
+#   EXPIRYLENS_KEYSTORE_PASSWORD, EXPIRYLENS_KEY_PASSWORD (same value), EXPIRYLENS_KEY_ALIAS (expirylens)
+# The public key is server/update.pub (committed); deploy.py embeds the same key.
+# To publish: bump server/version.py and versionCode/versionName in
+# android/app/build.gradle.kts, commit, then git tag -s vX.Y.Z && git push origin vX.Y.Z
+
+name: build
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
-  android:
+  test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Server and deploy tests
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r server/requirements.lock
+          python -m pip install pytest httpx
+          python -m pytest -q tests
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-      - uses: gradle/actions/setup-gradle@v4
-      - run: cd android && bash gradlew testDebugUnitTest assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ExpiryLens-debug
-          path: android/app/build/outputs/apk/debug/*.apk
-  server:
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Android unit tests and debug build
+        working-directory: android
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+          bash gradlew --no-daemon testDebugUnitTest assembleDebug
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the release
+      packages: write   # push the image to GHCR
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - run: pip install -r server/requirements.txt pytest httpx
-      - run: pytest -q server
+
+      - name: Check tag, versions and release configuration
+        env:
+          UPDATE_KEY: ${{ secrets.EXPIRYLENS_UPDATE_KEY }}
+          KS_B64: ${{ secrets.EXPIRYLENS_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.EXPIRYLENS_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.EXPIRYLENS_KEY_ALIAS }}
+          KS_KEYPASS: ${{ secrets.EXPIRYLENS_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ver=$(sed -nE 's/^VERSION = "([0-9.]+)"$/\1/p' server/version.py)
+          [ "${GITHUB_REF_NAME#v}" = "$ver" ] || { echo "tag $GITHUB_REF_NAME does not match server/version.py $ver"; exit 1; }
+          aver=$(sed -nE 's/.*versionName = "([0-9.]+)".*/\1/p' android/app/build.gradle.kts)
+          [ "$aver" = "$ver" ] || { echo "Android versionName $aver does not match $ver"; exit 1; }
+          grep -qxE '[0-9a-f]{64}' android/release-cert.sha256 || { echo "android/release-cert.sha256 missing or invalid"; exit 1; }
+          for v in UPDATE_KEY KS_B64 KS_PASS KS_ALIAS KS_KEYPASS; do
+            [ -n "${!v}" ] || { echo "missing release secret: $v"; exit 1; }
+          done
+          echo "VERSION=$ver" >> "$GITHUB_ENV"
+          python -m pip install --require-hashes --only-binary=:all: -r server/requirements.lock
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Signed APK
+        working-directory: android
+        env:
+          KS_B64: ${{ secrets.EXPIRYLENS_KEYSTORE_BASE64 }}
+          EXPIRYLENS_KEYSTORE_PASSWORD: ${{ secrets.EXPIRYLENS_KEYSTORE_PASSWORD }}
+          EXPIRYLENS_KEY_ALIAS: ${{ secrets.EXPIRYLENS_KEY_ALIAS }}
+          EXPIRYLENS_KEY_PASSWORD: ${{ secrets.EXPIRYLENS_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+          ksdir=$(mktemp -d); chmod 700 "$ksdir"
+          trap 'rm -rf "$ksdir"' EXIT
+          ( umask 077; printf '%s' "$KS_B64" | base64 -d > "$ksdir/release.p12" )
+          EXPIRYLENS_KEYSTORE_PATH="$ksdir/release.p12" bash gradlew --no-daemon assembleRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          "$bt/apksigner" verify "$apk"
+          # The published APK must be this app, at this version, signed with the
+          # expected certificate: installed apps accept nothing else.
+          badging=$("$bt/aapt2" dump badging "$apk")
+          pkg=$(printf '%s\n' "$badging" | sed -nE "s/^package: name='([^']+)'.*/\1/p")
+          apkver=$(printf '%s\n' "$badging" | sed -nE "s/^package: .* versionName='([^']+)'.*/\1/p")
+          [ "$pkg" = "org.expirylens" ] || { echo "unexpected package name: $pkg"; exit 1; }
+          [ "$apkver" = "$VERSION" ] || { echo "APK versionName $apkver does not match $VERSION"; exit 1; }
+          want=$(tr -d '[:space:]' < release-cert.sha256)
+          certs=$("$bt/apksigner" verify --print-certs "$apk" | sed -nE 's/.*certificate SHA-256 digest: ([0-9a-f]{64})$/\1/p' | sort -u)
+          [ -n "$certs" ] && [ "$certs" = "$want" ] || { echo "APK signer(s) [$certs] do not match android/release-cert.sha256 ($want)"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "$apk" "$RUNNER_TEMP/out/ExpiryLens.apk"
+
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        id: image
+        with:
+          context: server
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ github.ref_name }}
+          tags: ghcr.io/leproide/expirylens:${{ github.ref_name }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+      - name: Signed server package and release manifest
+        env:
+          UPDATE_KEY: ${{ secrets.EXPIRYLENS_UPDATE_KEY }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad image digest: $DIGEST"; exit 1; }
+          keydir=$(mktemp -d); chmod 700 "$keydir"
+          trap 'rm -rf "$keydir"' EXIT
+          ( umask 077; printf '%s\n' "$UPDATE_KEY" > "$keydir/update.key" )
+          out="$RUNNER_TEMP/out"
+          zip="$out/expirylens-server-$VERSION.zip"
+          python tools/release_sign.py pack --key "$keydir/update.key" --version "$VERSION" --out "$zip"
+          cp deploy.py install.ps1 install.sh "$out/"
+          python tools/release_sign.py manifest --key "$keydir/update.key" --version "$VERSION" \
+            --image "ghcr.io/leproide/expirylens@$DIGEST" --server "$zip" --apk "$out/ExpiryLens.apk" \
+            --apk-cert "$(tr -d '[:space:]' < android/release-cert.sha256)" --deploy "$out/deploy.py" --out "$out/release.json"
+          # Verify with the committed public key alone, as installations do.
+          python tools/release_sign.py verify --pub server/update.pub --package "$zip"
+          python tools/release_sign.py verify --pub server/update.pub --manifest "$out/release.json"
+          (cd "$out" && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          kid=$(python tools/release_sign.py id --pub server/update.pub)
+          notes="Update key fingerprint: \`$kid\` · APK certificate SHA-256: \`$(tr -d '[:space:]' < android/release-cert.sha256)\`"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "ExpiryLens $GITHUB_REF_NAME" \
+            --verify-tag --notes "$notes" --generate-notes \
+            "$out/ExpiryLens.apk" "$out/expirylens-server-$VERSION.zip" "$out/release.json" "$out/release.json.sig" \
+            "$out/deploy.py" "$out/install.ps1" "$out/install.sh" "$out/SHA256SUMS"
