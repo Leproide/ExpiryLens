@@ -62,7 +62,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Directory 'D:\Docker\Exp
 ```sh
 curl -fLO https://github.com/Leproide/ExpiryLens/releases/latest/download/install.sh
 sh install.sh                      # creates ./ExpiryLens
-sh install.sh "$HOME/pantry"       # chosen folder
+sh install.sh "$HOME/expirylens"   # chosen folder
 ```
 
 The installer asks for port, the address the phones will use, administrator
@@ -202,7 +202,7 @@ Releases: see [RELEASING.md](RELEASING.md).
 
 ### Audit
 
-Reviewed with Claude Opus 5.5 (December 2026): login rate limiting, re-authentication
+Security review (December 2026): login rate limiting, re-authentication
 for pairing, session revocation on credential change, CSP, dependency upgrades
 (pip-audit clean), signed update chain.
 

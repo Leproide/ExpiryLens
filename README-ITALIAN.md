@@ -62,7 +62,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Directory 'D:\Docker\Exp
 ```sh
 curl -fLO https://github.com/Leproide/ExpiryLens/releases/latest/download/install.sh
 sh install.sh                      # crea ./ExpiryLens
-sh install.sh "$HOME/dispensa"     # cartella a scelta
+sh install.sh "$HOME/expirylens"   # cartella a scelta
 ```
 
 L'installatore chiede porta, indirizzo usato dai telefoni, nome e password
@@ -204,7 +204,7 @@ Pubblicazione: vedi [RELEASING.md](RELEASING.md).
 
 ### Audit
 
-Revisionato con Claude Opus 5.5 (dicembre 2026): limite ai tentativi di login,
+Revisione di sicurezza (dicembre 2026): limite ai tentativi di login,
 riconferma della password per l'abbinamento, revoca delle sessioni al cambio
 credenziali, CSP, aggiornamento delle dipendenze (pip-audit pulito), catena di
 aggiornamento firmata.

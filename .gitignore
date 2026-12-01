@@ -34,3 +34,5 @@ __pycache__/
 .venv/
 *.tmp
 *.log
+# Local assistant instructions (never published)
+/CLAUDE.md
