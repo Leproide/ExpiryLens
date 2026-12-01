@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ExpiryLens adaptive launcher icon: artwork in the foreground, dark background
+     from the artwork, so launchers never add a white plate.
+     Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_expirylens_background"/>
+    <foreground android:drawable="@mipmap/ic_expirylens_foreground"/>
+</adaptive-icon>

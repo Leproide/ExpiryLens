@@ -1,0 +1,12 @@
+# ExpiryLens - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+gradlew text eol=lf
+server/requirements.txt text eol=lf
+server/update.pub text eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jar binary
+*.p12 binary

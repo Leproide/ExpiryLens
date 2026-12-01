@@ -1,0 +1,9 @@
+# ExpiryLens server dependencies - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later
+# Bounded versions; checked with pip-audit (no known vulnerabilities at release time).
+fastapi==0.165.0
+starlette>=1.6.0,<2
+uvicorn==0.55.0
+qrcode[pil]==8.2
+pillow>=12,<14
+pyarrow==26.0.1
+cryptography==50.0.2

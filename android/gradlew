@@ -1,0 +1,17 @@
+#!/bin/sh
+# ExpiryLens - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later
+# Bootstrap official Gradle 8.9 wrapper (checksum pinned), then run locally.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+JAR="$ROOT/gradle/wrapper/gradle-wrapper.jar"
+HASH=498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17
+verify() { if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$HASH" "$1" | sha256sum -c -; else [ "$(shasum -a 256 "$1" | cut -d ' ' -f1)" = "$HASH" ]; fi; }
+if [ ! -f "$JAR" ]; then
+  TMP=$(mktemp "$JAR.XXXXXX"); trap 'rm -f "$TMP"' EXIT HUP INT TERM
+  curl -fL --retry 2 -o "$TMP" https://raw.githubusercontent.com/gradle/gradle/v8.9.0/gradle/wrapper/gradle-wrapper.jar
+  verify "$TMP"; mv "$TMP" "$JAR"
+fi
+verify "$JAR"
+JAVA=java; if [ -n "${JAVA_HOME:-}" ]; then JAVA="$JAVA_HOME/bin/java"; fi
+cd "$ROOT"
+exec "$JAVA" -classpath "$JAR" org.gradle.wrapper.GradleWrapperMain "$@"

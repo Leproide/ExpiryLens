@@ -1,0 +1,36 @@
+# ExpiryLens - manual Docker Compose setup with the published image.
+# Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later
+#
+# deploy.py does all of this for you and verifies the release signature; use
+# this file only if you prefer plain Compose. Put it in the installation
+# folder next to .env (from .env.example) and pin the image BY DIGEST: copy
+# the "image" value of release.json from the release you trust, e.g.
+#   EXPIRYLENS_IMAGE=ghcr.io/leproide/expirylens@sha256:<64 hex>
+# (a tag such as :v0.8.0 can be moved, a digest cannot).
+#
+#   docker compose up -d          (Linux: first run "sudo chown -R 10001:10001 data app")
+#   docker compose logs -f
+#
+# data/ and app/ are bind mounts relative to this folder on Windows and Linux.
+services:
+  expirylens:
+    image: ${EXPIRYLENS_IMAGE:?set EXPIRYLENS_IMAGE in .env (image digest from release.json)}
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${BIND_PORT:-65088}:8000"
+    volumes:
+      - ./data:/data
+      - ./app:/app
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${EXPIRYLENS_SUBNET:-10.213.71.0/24}

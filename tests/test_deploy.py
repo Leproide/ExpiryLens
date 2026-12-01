@@ -1,0 +1,129 @@
+# ExpiryLens tests - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later
+"""deploy.py: signed release manifests, image pinning, rollback, .env preservation."""
+import json
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+import package
+
+IMAGE_REF = 'ghcr.io/leproide/expirylens@sha256:' + '1' * 64
+
+
+def release(deploy, priv, tag='v0.8.0', **change):
+    api = json.dumps({'tag_name': tag, 'draft': False, 'prerelease': False, 'assets': []}).encode()
+    manifest = {'name': 'expirylens', 'version': tag[1:], 'image': IMAGE_REF,
+                'deploy': {'file': 'deploy.py', 'sha256': '2' * 64, 'size': 1}}
+    manifest.update(change)
+    body = json.dumps(manifest).encode()
+    return [api, body, package.sign_bytes(priv, body)]
+
+
+@pytest.fixture
+def root(tmp_path, keypair):
+    (tmp_path / '.expirylens').mkdir()
+    (tmp_path / '.expirylens' / 'update.pub').write_text(keypair[2].read_text())
+    return tmp_path
+
+
+def test_signed_release(deploy, keypair, root):
+    with patch.object(deploy, 'fetch', side_effect=release(deploy, keypair[0])):
+        manifest = deploy.latest(root)
+    assert manifest['image'] == IMAGE_REF and manifest['key_id'] == keypair[3]
+
+
+def test_foreign_signature_refused(deploy, keypair, root):
+    other = package.parse_private(package.generate_key()[0])
+    with patch.object(deploy, 'fetch', side_effect=release(deploy, other)):
+        with pytest.raises(ValueError):
+            deploy.latest(root)
+
+
+def test_manifest_must_match_tag_and_image(deploy, keypair, root):
+    for change in ({'version': '0.7.9'}, {'image': 'ghcr.io/evil/expirylens@sha256:' + '1' * 64}, {'name': 'other'}):
+        with patch.object(deploy, 'fetch', side_effect=release(deploy, keypair[0], **change)):
+            with pytest.raises(ValueError):
+                deploy.latest(root)
+
+
+def test_prerelease_refused(deploy, keypair, root):
+    api = json.dumps({'tag_name': 'v0.8.0', 'draft': False, 'prerelease': True}).encode()
+    with patch.object(deploy, 'fetch', return_value=api):
+        with pytest.raises(ValueError):
+            deploy.latest(root)
+
+
+def test_preserve_environment(deploy, tmp_path):
+    env = tmp_path / '.env'
+    env.write_bytes(b"# original\r\nX='a$b'\r\n")
+    original = env.read_bytes()
+    deploy.configure(tmp_path)
+    assert env.read_bytes() == original
+
+
+def test_healthy_release_skips_pull(deploy, root):
+    replies = [SimpleNamespace(stdout=v, returncode=0) for v in ['container', 'old-image', 'v0.8.0', 'healthy']]
+    with patch('subprocess.run', side_effect=replies) as run:
+        assert deploy.deploy(root, 'v0.8.0', 'new-image') is False
+        assert run.call_count == 4
+
+
+def test_failed_health_restores_previous_image(deploy, root):
+    launches = []
+
+    def docker(cmd, **opts):
+        cmd = tuple(cmd)
+        if 'ps' in cmd:
+            output = 'container'
+        elif cmd[1] == 'inspect':
+            output = 'old-image'
+        elif cmd[1:3] == ('image', 'inspect'):
+            output = 'v0.7.0' if cmd[-1] == 'old-image' else 'v0.8.0'
+        else:
+            output = ''
+        if 'up' in cmd:
+            launches.append(opts['env']['EXPIRYLENS_IMAGE'])
+            if len(launches) == 1:
+                raise subprocess.CalledProcessError(1, cmd)
+        return SimpleNamespace(stdout=output, returncode=0)
+    with patch('subprocess.run', side_effect=docker), pytest.raises(subprocess.CalledProcessError):
+        deploy.deploy(root, 'v0.8.0', 'new-image')
+    assert launches == ['new-image', 'expirylens-rollback:local']
+    assert (root / 'data').is_dir() and (root / 'app').is_dir()
+    compose = (root / '.expirylens' / 'compose.yaml').read_text()
+    assert './data:/data' in compose and './app:/app' in compose and 'read_only: true' in compose
+    assert 'subnet: ${EXPIRYLENS_SUBNET:-10.213.71.0/24}' in compose
+
+
+def test_updater_self_update_checks_hash(deploy, root):
+    body = b'# new deploy.py\n'
+    import hashlib
+    rel = {'deploy': {'sha256': hashlib.sha256(body).hexdigest()}, 'base': 'https://x/', 'tag': 'v0.8.1'}
+    (root / '.expirylens' / 'deploy.py').write_text('# old\n')
+    with patch.object(deploy, 'fetch', return_value=body):
+        deploy.install_updater(root, rel)
+    assert (root / '.expirylens' / 'deploy.py').read_bytes() == body
+    assert (root / '.expirylens' / 'deploy.py.prev').read_text() == '# old\n'
+    rel['deploy']['sha256'] = '0' * 64
+    with patch.object(deploy, 'fetch', return_value=b'# tampered\n'), pytest.raises(ValueError):
+        deploy.install_updater(root, rel)
+    assert (root / '.expirylens' / 'deploy.py').read_bytes() == body
+
+
+def test_legacy_cron_line_removed_and_nothing_scheduled(deploy, root):
+    import hashlib
+    mark = '# ExpiryLens-' + hashlib.sha256(str(root).encode()).hexdigest()[:10]
+    calls = []
+
+    def run(cmd, **opts):
+        calls.append((cmd, opts.get('input')))
+        if cmd == ['crontab', '-l']:
+            return SimpleNamespace(returncode=0, stdout='0 1 * * * backup\n17 */6 * * * python deploy.py update ' + mark + '\n', stderr='')
+        return SimpleNamespace(returncode=0, stdout='', stderr='')
+    with patch('subprocess.run', side_effect=run), patch.object(deploy.os, 'name', 'posix'):
+        deploy.remove_legacy_schedule(root)
+    assert calls[-1] == (['crontab', '-'], '0 1 * * * backup\n')
+    source = (deploy.__file__ and open(deploy.__file__).read())
+    assert 'schtasks", "/Create' not in source and '--auto-update' not in source

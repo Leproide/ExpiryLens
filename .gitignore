@@ -1,0 +1,36 @@
+# ExpiryLens - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later
+# Runtime data and secrets (never committed)
+.env
+*.env
+!.env.example
+/data/
+/app/
+/.expirylens/
+backup-*/
+*.sqlite*
+# Private signing keys and keystores: NEVER commit
+/keys-backup/
+*.key
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+expirylens-keys*.zip
+expirylens-keys*.7z
+# Build outputs
+/dist/
+.gradle/
+build/
+local.properties
+/android/.kotlin/
+*.apk
+*.aab
+*.iml
+.idea/
+# Python
+__pycache__/
+.pytest_cache/
+.venv/
+*.tmp
+*.log
