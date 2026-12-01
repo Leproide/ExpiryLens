@@ -48,7 +48,7 @@ jobs:
       - name: Android unit tests and debug build
         working-directory: android
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
           bash gradlew --no-daemon testDebugUnitTest assembleDebug
 
   release:
@@ -101,7 +101,7 @@ jobs:
           EXPIRYLENS_KEY_PASSWORD: ${{ secrets.EXPIRYLENS_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
           ksdir=$(mktemp -d); chmod 700 "$ksdir"
           trap 'rm -rf "$ksdir"' EXIT
           ( umask 077; printf '%s' "$KS_B64" | base64 -d > "$ksdir/release.p12" )
