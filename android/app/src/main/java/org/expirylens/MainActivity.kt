@@ -81,7 +81,7 @@ class MainActivity:ComponentActivity(){
         super.onCreate(savedInstanceState)
         AppReleaseWorker.schedule(this)
         val prefs=getSharedPreferences("settings",MODE_PRIVATE)
-        ReminderWorker.schedule(this);CatalogWorker.schedule(this)
+        ReminderWorker.schedule(this);ReminderAlarm.schedule(this);CatalogWorker.schedule(this)
         setContent{
             var dark by remember{mutableStateOf(prefs.getBoolean("darkTheme",true))}
             val colors=if(dark)DarkScheme else Scheme
@@ -93,7 +93,7 @@ class MainActivity:ComponentActivity(){
                 }
             }
             MaterialTheme(colorScheme=colors){Surface(Modifier.fillMaxSize(),color=colors.background){
-                ReleasePanel(this@MainActivity,true)
+                UpdatePrompt(this@MainActivity,resumes)
                 ExpiryApp(dark,{value->dark=value;prefs.edit().putBoolean("darkTheme",value).apply()},resumes)
             }}
         }
@@ -215,7 +215,26 @@ private fun left(item:JSONObject)=ChronoUnit.DAYS.between(LocalDate.now(),LocalD
     val cameraPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)screen=pendingScan else {status=ctx.getString(R.string.camera_denied);screen=if(pendingScan=="pair")"welcome" else "edit"}}
     fun enabled()=store.prefs.getBoolean("remindersEnabled",true) && ReminderWorker.allowed(ctx)
     var noticeEnabled by remember{mutableStateOf(enabled())}
-    LaunchedEffect(resumes){noticeEnabled=enabled()}
+    val power=remember{ctx.getSystemService(android.os.PowerManager::class.java)}
+    fun unrestricted()=power.isIgnoringBatteryOptimizations(ctx.packageName)
+    fun backgroundRestricted()=Build.VERSION.SDK_INT>=28 && ctx.getSystemService(android.app.ActivityManager::class.java).isBackgroundRestricted
+    var batteryFree by remember{mutableStateOf(unrestricted())}
+    var restricted by remember{mutableStateOf(backgroundRestricted())}
+    LaunchedEffect(resumes){noticeEnabled=enabled();batteryFree=unrestricted();restricted=backgroundRestricted()}
+    fun openAppSettings(){
+        runCatching{ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+ctx.packageName)))}
+    }
+    // System dialog: the user decides. Fallback to the list of apps, then to the app details.
+    fun requestBattery(){
+        store.prefs.edit().putBoolean("requestedBattery",true).apply()
+        try{ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,android.net.Uri.parse("package:"+ctx.packageName)))}
+        catch(e:android.content.ActivityNotFoundException){
+            try{ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}
+            catch(e:android.content.ActivityNotFoundException){openAppSettings()}
+        }
+    }
+    // Asked once, right after notifications are allowed: without it reminders can arrive late.
+    fun afterNotificationsOn(){if(!unrestricted() && !store.prefs.getBoolean("requestedBattery",false))requestBattery()}
     fun openNotificationSettings(){
         val manager=ctx.getSystemService(android.app.NotificationManager::class.java)
         val blocked=manager.getNotificationChannel("expiry")?.importance==android.app.NotificationManager.IMPORTANCE_NONE
@@ -227,14 +246,14 @@ private fun left(item:JSONObject)=ChronoUnit.DAYS.between(LocalDate.now(),LocalD
     }
     val notifications=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->
         noticeEnabled=enabled()
-        if(ok && noticeEnabled){ReminderWorker.now(ctx);status=ctx.getString(R.string.notifications_on)}
+        if(ok && noticeEnabled){ReminderWorker.now(ctx);status=ctx.getString(R.string.notifications_on);afterNotificationsOn()}
         else status=ctx.getString(R.string.notifications_blocked)
     }
     fun enableNotifications(){
         store.prefs.edit().putBoolean("remindersEnabled",true).remove("lastNotice").apply()
         ReminderWorker.ensureChannel(ctx)
         when{
-            ReminderWorker.allowed(ctx)->{noticeEnabled=true;ReminderWorker.now(ctx);status=ctx.getString(R.string.notifications_on)}
+            ReminderWorker.allowed(ctx)->{noticeEnabled=true;ReminderWorker.now(ctx);status=ctx.getString(R.string.notifications_on);afterNotificationsOn()}
             Build.VERSION.SDK_INT>=33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED &&
                 (!store.prefs.getBoolean("requestedNotifications",false) ||
                  (ctx as? android.app.Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)==true)->{
@@ -368,7 +387,12 @@ private fun left(item:JSONObject)=ChronoUnit.DAYS.between(LocalDate.now(),LocalD
                         ReminderWorker.disable(ctx,store)
                         noticeEnabled=false;status=ctx.getString(R.string.notifications_off)
                     }else enableNotifications()
-                }}
+                }
+                    Text(stringResource(if(batteryFree)R.string.battery_ok else R.string.battery_optimized),color=if(batteryFree)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                    if(!batteryFree)Secondary(stringResource(R.string.battery_allow)){requestBattery()}
+                    if(restricted){Text(stringResource(R.string.background_restricted),color=MaterialTheme.colorScheme.error);Secondary(stringResource(R.string.open_app_settings)){openAppSettings()}}
+                    Text(stringResource(R.string.battery_vendor_hint),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                }
                 Text(stringResource(R.string.catalogs_credit),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
             }}
         }

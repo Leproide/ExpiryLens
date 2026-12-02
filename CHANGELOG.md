@@ -1,6 +1,22 @@
 <!-- ExpiryLens - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later -->
 # Changelog
 
+## 0.9.5 — 2026-12
+
+- Android updates: at every opening the app compares its version with the paired server
+  (`/health`). Server newer: it proposes the app update from GitHub (prefetched on Wi-Fi,
+  same verification of hash, package, version and signing certificate). Server older: it
+  says that the server needs updating. "Tomorrow" hides the same proposal until the next day.
+  The server version only triggers the proposal, the APK source stays the GitHub release.
+- Reminders: daily alarm around 09:00 (`setAndAllowWhileIdle`, no exact-alarm permission)
+  that posts the notice from the inventory on the phone, so it arrives even when the app is
+  not opened, WorkManager is deferred by Doze or the network is blocked; set again after
+  reboot, app update and time-zone change. No new daily notice before 08:00, updates of an
+  open notice do not ring again. The notice says when the data is more than a day old.
+- Battery: "Allow in background" asks Android to exclude the app from battery optimization
+  (asked once after enabling notifications); a warning and a shortcut when Android restricts
+  the app in background.
+
 ## 0.9.4 — 2026-12
 
 - Android, expiry OCR: the ink polarity is now chosen from the strongest local contrast,

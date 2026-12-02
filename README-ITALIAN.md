@@ -199,6 +199,23 @@ le release stabili ogni sei ore, verifica il download (SHA-256 di GitHub, nome
 del pacchetto, versione e **stesso certificato di firma dell'app installata**) e
 chiede ad Android di installarlo.
 
+A ogni apertura l'app legge la versione del server associato (`/health`): se il
+server è più recente propone l'aggiornamento dell'app da GitHub (scaricato in
+anticipo in Wi-Fi e verificato come sopra), se è più vecchio avvisa che va
+aggiornato il server. **Domani** nasconde la stessa proposta fino al giorno
+successivo. La versione del server fa solo scattare la proposta: l'APK arriva
+sempre dalla release GitHub di questo repository.
+
+**Promemoria.** Ogni mattina verso le 9 l'app notifica i prodotti che scadono
+entro il preavviso, leggendo l'inventario salvato sul telefono: funziona senza
+aprire l'app, anche con il server irraggiungibile (la notifica lo segnala). Una
+sincronizzazione parte ogni 15 minuti quando Android lo consente. In
+**Impostazioni → Notifiche** abilita le notifiche e **Consenti in background**
+(ottimizzazione batteria disattivata): senza, Android può ritardare molto i
+promemoria se l'app non viene usata per un po'. Su Xiaomi, Samsung, Huawei e simili
+consenti anche l'avvio automatico o imposta l'app come mai in sospensione. Un
+arresto forzato annulla i promemoria finché l'app non viene riaperta.
+
 > Fino alla 0.7.x l'app era firmata con la chiave di debug. Dalla 0.8.0 è firmata
 > con la chiave di release: sincronizza l'inventario, disinstalla la vecchia app,
 > installa la nuova e riassociala (una sola volta).

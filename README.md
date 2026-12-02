@@ -198,6 +198,23 @@ the stable releases every six hours, verifies the download (GitHub SHA-256,
 package name, version and **same signing certificate as the installed app**)
 and asks Android to install it.
 
+At every opening the app reads the version of the paired server (`/health`):
+if the server is newer it proposes the app update from GitHub (downloaded in
+advance on Wi-Fi, verified as above), if it is older it says that the server
+needs updating. **Tomorrow** hides the same proposal until the next day. The
+server version only triggers the proposal: the APK always comes from the GitHub
+release of this repository.
+
+**Reminders.** Every morning around 9 the app posts the products that expire
+within the advance notice, reading the inventory saved on the phone: it works
+without opening the app, also when the server is unreachable (the notice says
+so). A synchronization runs every 15 minutes when Android allows it. In
+**Settings → Notifications** allow notifications and **Allow in background**
+(battery optimization off): without it Android can delay reminders a lot when
+the app is not used for a while. On Xiaomi, Samsung, Huawei and similar phones
+also allow autostart or set the app as never sleeping. A force stop cancels
+the reminders until the app is opened again.
+
 > Builds up to 0.7.x were signed with a debug key. Releases from 0.8.0 use the
 > publisher's release key: synchronize the inventory, uninstall the old app,
 > install the new one and pair it again (one time only).
