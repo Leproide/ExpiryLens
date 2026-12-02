@@ -68,6 +68,29 @@ def rows(source):
             if not {'code','product_name','countries_tags'}<=set(reader.fieldnames or []): raise LocalizedError('err_tsv_format')
             yield from reader
 
+# SQLite settings for the files being built. They live in a new generation
+# folder and are published only after quick_check and an explicit fsync, so a
+# crash just leaves a folder that the next run deletes: no journal on disk and no
+# per-commit sync are needed. A large page cache avoids re-reading the B-tree
+# from disk (slow through Docker Desktop's file sharing on Windows).
+def _cache_mb():
+    try:
+        return min(4096, max(16, int(os.getenv('CATALOG_SQLITE_CACHE_MB', '256') or 256)))
+    except ValueError:  # a typo in .env must not stop the server
+        return 256
+
+
+CACHE_MB = _cache_mb()
+BATCH = 5000
+
+
+def tune(c):
+    c.execute('PRAGMA journal_mode=MEMORY')
+    c.execute('PRAGMA synchronous=OFF')
+    c.execute('PRAGMA temp_store=MEMORY')
+    c.execute(f'PRAGMA cache_size=-{CACHE_MB * 1024}')
+
+
 def check(c):
     if c.execute('PRAGMA quick_check').fetchone()[0]!='ok': raise LocalizedError('err_sqlite_invalid')
 
@@ -206,6 +229,8 @@ class CatalogUpdater:
     def ingest_source(self, c, records, kind, countries, span=None):
         accepted = scanned = added = changed = missing_code = 0
         last = time.monotonic()
+        batch = []  # full imports: rows written in order with executemany (same result as one by one)
+        sql = UPSERT if kind == 'food' else 'INSERT INTO extras VALUES(?,?,?,?,?,?,?) ON CONFLICT(ean) DO UPDATE SET regional=max(extras.regional,excluded.regional)'
         for r in records:
             scanned += 1
             if not (str(r.get('code') or '').strip() or str(r.get('_id') or '').strip()):
@@ -218,19 +243,26 @@ class CatalogUpdater:
             item = product(r, kind, countries)
             if item:
                 if kind == 'food':
-                    if span:
+                    if span:  # deltas: per row, the previous state decides the counters
                         previous = c.execute('SELECT name,modified FROM food WHERE ean=?', (item[0],)).fetchone()
                         c.execute('INSERT OR IGNORE INTO touched VALUES(?)', (item[0],))
                         if not previous or modified >= previous[1]:
                             added += int(bool(item[1]) and not (previous and previous[0]))
                             changed += int(bool(previous and previous[0]))
-                    c.execute(UPSERT, (*item, modified))
+                        c.execute(UPSERT, (*item, modified))
+                    else:
+                        batch.append((*item, modified))
                 elif item[1]:
-                    c.execute('INSERT INTO extras VALUES(?,?,?,?,?,?,?) ON CONFLICT(ean) DO UPDATE SET regional=max(extras.regional,excluded.regional)', item)
+                    batch.append(item)
+                if len(batch) >= BATCH:
+                    c.executemany(sql, batch)
+                    batch.clear()
                 accepted += int(bool(item[1]))
             if time.monotonic() - last >= 1:
                 self.save(rows_done=scanned, accepted=accepted, missing_code=self.missing_code)
                 last = time.monotonic()
+        if batch:
+            c.executemany(sql, batch)
         self.save(rows_done=scanned, accepted=accepted, missing_code=self.missing_code)
         if scanned and scanned == missing_code:
             raise LocalizedError('err_no_codes')
@@ -312,6 +344,7 @@ class CatalogUpdater:
                 shutil.copyfile(old, new)
         downloaded = added = changed = 0
         with closing(sqlite3.connect(world)) as c:
+            tune(c)
             if full:
                 c.executescript(SCHEMA)
                 if official:

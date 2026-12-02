@@ -252,7 +252,7 @@ cartella (`-Directory` / argomento). Il `.env` viene riusato, `app/` viene creat
 Vedi [.env.example](.env.example). Chiavi principali: `ADMIN_USER`, `ADMIN_PASSWORD`
 (≥ 12 caratteri; cambiarla chiude tutte le sessioni e annulla i codici di
 abbinamento non usati), `PUBLIC_URL`, `BIND_ADDRESS`, `BIND_PORT`, `APP_LANG`,
-`TRUST_PROXY`, `CATALOG_*`, `UPDATE_*`.
+`TRUST_PROXY`, `CATALOG_*` (`CATALOG_SQLITE_CACHE_MB`: RAM usata per costruire i cataloghi, predefinita 256), `UPDATE_*`.
 
 ## Sviluppo
 

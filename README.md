@@ -247,7 +247,7 @@ folder (`-Directory` / folder argument). The `.env` is reused and `app/` is crea
 See [.env.example](.env.example). Main keys: `ADMIN_USER`, `ADMIN_PASSWORD`
 (≥ 12 characters; changing it signs out every session and voids unused pairing
 codes), `PUBLIC_URL`, `BIND_ADDRESS`, `BIND_PORT`, `APP_LANG`, `TRUST_PROXY`,
-`CATALOG_*`, `UPDATE_*`.
+`CATALOG_*` (`CATALOG_SQLITE_CACHE_MB`: RAM used to build the catalogs, default 256), `UPDATE_*`.
 
 ## Development
 

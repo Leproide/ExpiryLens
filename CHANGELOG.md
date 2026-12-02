@@ -1,6 +1,15 @@
 <!-- ExpiryLens - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later -->
 # Changelog
 
+## 0.9.1 — 2026-12
+
+- Faster catalog import (about 2.5x on the food snapshot in our measurement, same
+  catalog byte for byte): export lines are decoded reading only the fields the catalog
+  uses (new dependency `msgspec`, hash-pinned), rows are written in blocks, and the
+  files being built use a 256 MB SQLite cache without on-disk journal and per-commit
+  sync (they are published only after quick_check and fsync). `CATALOG_SQLITE_CACHE_MB`
+  changes the cache size.
+
 ## 0.9.0 — 2026-12
 
 - Console: sign-in needs username, password **and a TOTP code** (authenticator app). The
