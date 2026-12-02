@@ -40,5 +40,49 @@ class DatesTest {
     assertTrue(Dates.labels("L09 2028").isEmpty())
     assertTrue(Dates.labels("31 02 2028").isEmpty())
  }
+ private val today = LocalDate.of(2026,12,2)
+ private fun read(text:String) = Dates.labels(text, today)
+
+ @Test fun monthNames(){
+    for(s in listOf("DEC 2027","dic. 2027","Dicembre 2027","déc. 2027","DEZ 2027","Dezember 2027","fine DEC 2027"))
+        assertEquals(s, setOf("2027-12"), read(s))
+    assertEquals(setOf("2027-11"), read("N0V 2027"))
+    assertEquals(setOf("2026-10"), read("0TT 2026"))
+    assertEquals(setOf("2028-03"), read("BBE MAR 28"))
+    assertEquals(setOf("2027-12-15"), read("15 DEC 27"))
+    assertEquals(setOf("2027-12-15"), read("DEC 15, 2027"))
+    assertEquals(setOf("2027-12-15"), read("15DICEMBRE2027"))
+    assertEquals(setOf("2026-12-15"), read("15 DIC 2026"))
+    assertTrue(read("JUI 2027").isEmpty())
+    assertTrue(read("MAR 12").isEmpty())
+    assertTrue(read("FINE 2027").isEmpty())
+    assertEquals(setOf("2027-12"), read("IL 12 2027"))
+ }
+ @Test fun dotMatrix(){
+    val label = "Da consumarsi preferibilmente entro fine\n%s L"
+    for(s in listOf("08/2027","O8/2O27","0B/ZOZ7","D8/2027","08/20 27","08 / 2 0 2 7","08\\2027","08∕2027"))
+        assertEquals(s, setOf("2027-08"), read(label.format(s)))
+    assertEquals(setOf("2026-12-11"), read("L.1Z5406 1Z:34\nC.11/1Z/2026"))
+    assertEquals(setOf("2026-12-11"), read("L.125406 12:34\nC.11X12/2026"))
+    assertEquals(setOf("2026-12-11"), read("S 11/12/2026"))
+    assertEquals(setOf("2026-12-11"), read("L.11/12/2026"))
+    assertEquals(setOf("2027-12"), read("L 12/2027"))
+ }
+ @Test fun lotLooksLikeDate(){
+    assertEquals(setOf("2026-12-24"), read("L. 111124  24 12 26\n01  00:22"))
+    assertEquals(setOf("2026-12-24"), read("L. 111124, 24 12 26"))
+    assertTrue(read("L 241226").isEmpty())
+ }
+ @Test fun otherShapes(){
+    for(s in listOf("2027-12-31","2027/12/31","2027.12.31","EXP 31122027","EXP 311227"))
+        assertEquals(s, setOf("2027-12-31"), read(s))
+    assertEquals(setOf("2027-12"), read("EXP 12/27"))
+    assertEquals(setOf("2027-08"), read("Da consumarsi preferibilmente entro fine\n08/27"))
+    assertTrue(read("BB 05/09").isEmpty())
+    assertTrue(read("12/11").isEmpty())
+    assertTrue(read("12.11.1999").isEmpty())
+    assertEquals(setOf("2026-12-15","2027-06-15"), read("P 15/12/2026 S 15/06/2027"))
+    assertEquals(setOf("2026-12-24"), read("24.12.26 12:34"))
+ }
  @Test fun barcode(){assertTrue(Dates.valid("8053369400273"));assertTrue(Dates.valid("80025825"));assertFalse(Dates.valid("80025824"));assertEquals(LocalDate.of(2026,12,15),Dates.code("(01)08053369400273(17)261215")?.date)}
 }

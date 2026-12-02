@@ -203,6 +203,28 @@ chiede ad Android di installarlo.
 > con la chiave di release: sincronizza l'inventario, disinstalla la vecchia app,
 > installa la nuova e riassociala (una sola volta).
 
+### Lettura della scadenza
+
+Inquadra solo la data dentro il mirino; tocca **Leggi ora** se non si ferma da sola.
+Ogni fotogramma viene letto così com'è e dopo tre tipi di pulizia (contrasto locale,
+punti delle stampanti a matrice, punti uniti in tratti); scritte scure o chiare vengono
+riconosciute da sole. Una data viene proposta quando è letta due volte e la confermi sempre tu.
+
+| Sull'etichetta | Salvata come |
+|---|---|
+| `24/12/2026`, `24.12.26`, `24 12 26`, `2026-12-24`, `2026/12/24` | quel giorno |
+| `24 DIC 2026`, `24 dicembre 26`, `DEC 24, 2026`, `24DEC26` | quel giorno |
+| `EXP 241226`, `SCAD 24122026` | quel giorno |
+| `08/2027`, `08.2027`, `fine 08/27`, `EXP 08/27` | solo mese (fine mese nel calendario) |
+| `DEC 2027`, `dic. 2027`, `Dezember 2027`, `DEC 27` | solo mese |
+
+Nomi e abbreviazioni dei mesi sono riconosciuti in italiano, inglese, francese, tedesco,
+spagnolo, portoghese e olandese. Gli errori tipici sulle stampe a puntini vengono corretti
+(`1Z` → `12`, `0B` → `08`, una barra letta come `X`, un anno spezzato da uno spazio). Un mese
+con anno a due cifre senza giorno è accettato solo dopo una parola chiave (`fine`, `EXP`, `BB`, ...)
+o un nome di mese, perché `12/11` da solo di solito è giorno e mese. Lotti e orari
+(`L 111124`, `00:22`) vengono ignorati.
+
 ## Aggiornamenti
 
 **Il container si aggiorna da solo.** Ogni `UPDATE_CHECK_HOURS` (predefinito 6) e

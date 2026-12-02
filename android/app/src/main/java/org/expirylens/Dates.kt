@@ -7,40 +7,158 @@
 // Foundation, either version 3 of the License, or (at your option) any later version.
 package org.expirylens
 
+import java.text.Normalizer
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
 object Dates {
-    private val months = mapOf("GEN" to 1,"JAN" to 1,"FEB" to 2,"MAR" to 3,"APR" to 4,"MAG" to 5,"MAY" to 5,"GIU" to 6,"JUN" to 6,"LUG" to 7,"JUL" to 7,"AGO" to 8,"AUG" to 8,"SET" to 9,"SEP" to 9,"OTT" to 10,"OCT" to 10,"NOV" to 11,"DIC" to 12,"DEC" to 12)
+    // Month names (IT, EN, FR, DE, ES, PT, NL). Every full name, its first three and
+    // first four letters are accepted; a short form shared by two months (JUI: juin
+    // and juillet) is not.
+    private val monthNames = listOf(
+        "GENNAIO JANUARY JANVIER JANUAR ENERO JANEIRO JANUARI",
+        "FEBBRAIO FEBRUARY FEVRIER FEBRUAR FEBRERO FEVEREIRO FEBRUARI",
+        "MARZO MARCH MARS MARZ MAERZ MARCO MAART",
+        "APRILE APRIL AVRIL ABRIL",
+        "MAGGIO MAY MAI MAYO MAIO MEI",
+        "GIUGNO JUNE JUIN JUNI JUNIO JUNHO",
+        "LUGLIO JULY JUILLET JULI JULIO JULHO",
+        "AGOSTO AUGUST AOUT AUGUSTUS",
+        "SETTEMBRE SEPTEMBER SEPTEMBRE SEPTIEMBRE SETIEMBRE SETEMBRO",
+        "OTTOBRE OCTOBER OCTOBRE OKTOBER OCTUBRE OUTUBRO",
+        "NOVEMBRE NOVEMBER NOVIEMBRE NOVEMBRO",
+        "DICEMBRE DECEMBER DECEMBRE DEZEMBER DICIEMBRE DEZEMBRO")
+    private val months: Map<String, Int> = HashMap<String, MutableSet<Int>>().also { seen ->
+        monthNames.forEachIndexed { index, names ->
+            for (name in names.split(' ')) for (key in setOf(name, name.take(3), name.take(4)))
+                seen.getOrPut(key) { mutableSetOf() }.add(index + 1)
+        }
+    }.filterValues { it.size == 1 }.mapValues { it.value.first() }
+
+    /** Month number of a word read by OCR; 0 and 1 inside a word are O and I (N0V, D1C). */
+    private fun month(word: String): Int? =
+        if (word.count { it in 'A'..'Z' } < 2) null else months[word.replace('0', 'O').replace('1', 'I')]
+
+    private val marks = Regex("""\p{Mn}+""")
+    private val spaces = Regex("""\p{Zs}+""")
     private val numericOcrToken = Regex("""(?<![\p{L}\d])[0-9OIL|]{1,4}(?![\p{L}\d])""")
-    private val numericSeparator = Regex("""[ \t]*[.·•．/‐‑–-][ \t]*""")
-    private fun normalize(line: String): String {
-        val spaced = line.uppercase(Locale.ROOT).replace(Regex("""\p{Zs}+"""), " ")
-        val digits = numericOcrToken.replace(spaced) { match ->
-            match.value.replace('I','1').replace('L','1').replace('|','1').replace('O','0')
-        }
-        return numericSeparator.replace(digits) { match ->
-            if (match.value.trim() == "-") "-" else "."
-        }.replace(Regex("""[ \t]+"""), " ")
+    private val numericSeparator = Regex("""[ \t]*[.·•．/∕⁄\\‐‑–-][ \t]*""")
+    // Dot-matrix glyphs that OCR often reads as letters. Only runs that already
+    // contain a digit are converted, so words stay words.
+    private val lookalikeRun = Regex("""(?<![\p{L}\d])[0-9OQDUIJL|ZSGTB]+(?:[ .·•．/∕⁄\\‐‑–-]{1,3}[0-9OQDUIJL|ZSGTB]+)*(?![\p{L}\d])""")
+    private val lookalikeSlash = Regex("""(?<=[0-9OQDUIJLZSGTB])[X×](?=[0-9OQDUIJLZSGTB])""")
+    private val lookalikeToken = Regex("""[0-9OQDUIJL|ZSGTB]+""")
+    private val splitYear = Regex("""(?<=[.-])2 ?0 ?([2-9]) ?(\d)(?!\d)""")
+    private const val SEPARATORS = ".·•．/∕⁄\\‐‑–-"
+    /**
+     * A token without digits (IL, OB) is read as a number only next to a date
+     * separator (12.II.2O26, OB/2027): "IL 12 2027" keeps the article.
+     */
+    private fun numeric(text: String, range: IntRange): Boolean {
+        if (text.substring(range).any(Char::isDigit)) return true
+        var before = range.first - 1
+        while (before >= 0 && text[before] == ' ') before--
+        var after = range.last + 1
+        while (after < text.length && text[after] == ' ') after++
+        return (before >= 0 && text[before] in SEPARATORS) || (after < text.length && text[after] in SEPARATORS)
     }
-    fun parse(text:String): Set<LocalDate> = labels(text).mapTo(linkedSetOf()){
-        if (it.length==7) YearMonth.parse(it).atEndOfMonth() else LocalDate.parse(it)
+    private fun lookalike(c: Char) = when (c) {
+        'O', 'Q', 'D', 'U' -> '0'; 'I', 'J', 'L', '|' -> '1'; 'Z' -> '2'; 'S' -> '5'
+        'G' -> '6'; 'T' -> '7'; 'B' -> '8'; else -> c
     }
-    fun labels(text:String): Set<String> {
-        val out=linkedSetOf<String>(); val t=text.lineSequence().joinToString("\n", transform=::normalize)
-        fun add(d:Int,m:Int,y:Int) { runCatching { LocalDate.of(if(y<100) 2000+y else y,m,d) }.getOrNull()?.let { out.add(it.toString()) } }
-        Regex("(?<!\\d)(\\d{4})-(\\d{2})-(\\d{2})(?!\\d)").findAll(t).forEach { val (y,m,d)=it.destructured;add(d.toInt(),m.toInt(),y.toInt()) }
-        Regex("(?<![\\d-])(\\d{1,2})[./ -](\\d{1,2})[./ -](\\d{4}|\\d{2})(?!\\d)").findAll(t).forEach { val (d,m,y)=it.destructured;add(d.toInt(),m.toInt(),y.toInt()) }
-        Regex("(?<!\\d)(\\d{1,2})[ ./-]*([A-Z]{3})[ ./-]*(\\d{4}|\\d{2})(?!\\d)").findAll(t).forEach { val (d,m,y)=it.destructured; months[m]?.let { n->add(d.toInt(),n,y.toInt()) } }
-        Regex("\\b(?:EXP|SCAD|BBE)\\s*[:.]?\\s*(\\d{2})(\\d{2})(\\d{2})(?!\\d)").findAll(t).forEach { val(d,m,y)=it.destructured;add(d.toInt(),m.toInt(),y.toInt()) }
-        // Exclude the month/year suffix of a day/month/year, even if that date is invalid.
-        Regex("""(?<![\p{L}\d])(?<!\d[./ -])(\d{1,2})[./ -](\d{4})(?!\d)""").findAll(t).forEach {
-            val (month, year) = it.destructured
-            runCatching { YearMonth.of(year.toInt(), month.toInt()).toString() }
-                .getOrNull()?.let(out::add)
+
+    /**
+     * Upper case without accents, OCR digits fixed, every date separator as "." (or
+     * "-"). With [lookalikes] the dot-matrix confusions are also fixed (1Z → 12,
+     * 0B → 08, a slash read as X) and a year split by a space is joined (08/20 27).
+     */
+    private fun normalize(line: String, lookalikes: Boolean): String {
+        var s = Normalizer.normalize(line.uppercase(Locale.ROOT), Normalizer.Form.NFD)
+            .replace(marks, "").replace(spaces, " ")
+        s = if (lookalikes) {
+            lookalikeRun.replace(lookalikeSlash.replace(s, "/")) { match ->
+                val run = match.value
+                if (!run.any(Char::isDigit)) run
+                // A single letter is a prefix (L lot, S scadenza), not a digit.
+                else lookalikeToken.replace(run) { token ->
+                    if (token.value.length == 1 && !token.value[0].isDigit() || !numeric(run, token.range)) token.value
+                    else token.value.map(::lookalike).joinToString("")
+                }
+            }
+        } else {
+            val text = s
+            numericOcrToken.replace(text) { match ->
+                // A lone L is the lot marker (L 12/2027), not a digit.
+                if (match.value == "L" || !numeric(text, match.range)) match.value
+                else match.value.replace('I', '1').replace('L', '1').replace('|', '1').replace('O', '0')
+            }
         }
+        s = numericSeparator.replace(s) { match -> if (match.value.trim() == "-") "-" else "." }
+            .replace(Regex("""[ \t]+"""), " ")
+        return if (lookalikes) splitYear.replace(s) { "20" + it.groupValues[1] + it.groupValues[2] } else s
+    }
+
+    fun parse(text: String, today: LocalDate = LocalDate.now()): Set<LocalDate> = labels(text, today).mapTo(linkedSetOf()) {
+        if (it.length == 7) YearMonth.parse(it).atEndOfMonth() else LocalDate.parse(it)
+    }
+
+    /** Dates as yyyy-MM-dd, or yyyy-MM when the label prints only month and year. */
+    fun labels(text: String, today: LocalDate = LocalDate.now()): Set<String> {
+        val out = linkedSetOf<String>()
+        for (lookalikes in listOf(false, true))
+            scan(text.lineSequence().joinToString("\n") { normalize(it, lookalikes) }, today, out)
         return out
     }
+
+    private const val WORD = """([A-Z01]{3,9})(?![A-Z])"""
+    private val isoDate = Regex("""(?<![\d.-])(\d{4})[.-](\d{1,2})[.-](\d{1,2})(?!\d)""")
+    private val dayMonthYear = Regex("""(?<![\d-])(\d{1,2})[./ -](\d{1,2})[./ -](\d{4})(?!\d)""")
+    private val dayWordYear = Regex("""(?<!\d)(\d{1,2})[ .-]*$WORD[ .,-]*(\d{4}|\d{2})(?!\d)""")
+    private val wordDayYear = Regex("""(?<![A-Z])$WORD[ .-]*(\d{1,2})[ .,-]+(\d{4})(?!\d)""")
+    private val dayMonthShortYear = Regex("""(?<![\d-])(\d{1,2})[./ -](\d{1,2})[./ -](\d{2})(?!\d)""")
+    private val compact = Regex("""(?<![A-Z])(?:EXP|SCAD|BBE|BB)[ .:]*(\d{2})(\d{2})(\d{4}|\d{2})(?!\d)""")
+    private val monthYear = Regex("""(?<![\p{L}\d])(?<!\d[./ -])(\d{1,2})[./ -](\d{4})(?!\d)""")
+    private val wordYear = Regex("""(?<![A-Z])$WORD[ .,-]*(\d{4})(?!\d)""")
+    private val wordShortYear = Regex("""(?<![A-Z])$WORD[ .-]*(\d{2})(?!\d)(?![ .,-]*\d)""")
+    // "fine 08/27", "EXP 12/27": month/two-digit year only after a keyword, also on
+    // the line above, because 12/11 alone is more often a day and a month.
+    private val keywordMonthShortYear = Regex("""(?<![A-Z])(?:FINE|END|EXP|BBE|BB|MHD|TMC|SCAD)(?![A-Z])[^\d]{0,24}?(\d{1,2})[.-](\d{2})(?!\d)(?![.-]\d)""")
+
+    private fun fullYear(y: Int) = if (y < 100) 2000 + y else y
+    private fun day(y: Int, m: Int, d: Int) =
+        runCatching { LocalDate.of(fullYear(y), m, d) }.getOrNull()?.takeIf { it.year in 2000..2099 }?.toString()
+    /** A two-digit year without a day is accepted only near the current year. */
+    private fun recent(y: Int, today: LocalDate) = (2000 + y).takeIf { it in today.year - 1..today.year + 20 }
+    private fun month(y: Int, m: Int) =
+        runCatching { YearMonth.of(fullYear(y), m) }.getOrNull()?.takeIf { it.year in 2000..2099 }?.toString()
+
+    /**
+     * Passes from the most specific shape to the least. A full date takes its
+     * characters, so a shorter reading of the same digits (1.11.12 inside
+     * L.11.12.2026, 02.2028 inside 31.02.2028) is not added as well.
+     */
+    private fun scan(t: String, today: LocalDate, out: MutableSet<String>) {
+        val taken = mutableListOf<IntRange>()
+        fun pass(regex: Regex, claimInvalid: Boolean, read: (List<String>) -> String?) {
+            for (match in regex.findAll(t)) {
+                if (taken.any { it.first <= match.range.last && match.range.first <= it.last }) continue
+                val label = read(match.groupValues.drop(1))
+                if (label != null) out.add(label)
+                if (label != null || claimInvalid) taken.add(match.range)
+            }
+        }
+        pass(isoDate, true) { (y, m, d) -> day(y.toInt(), m.toInt(), d.toInt()) }
+        pass(dayMonthYear, true) { (d, m, y) -> day(y.toInt(), m.toInt(), d.toInt()) }
+        pass(dayWordYear, false) { (d, w, y) -> month(w)?.let { day(y.toInt(), it, d.toInt()) } }
+        pass(wordDayYear, false) { (w, d, y) -> month(w)?.let { day(y.toInt(), it, d.toInt()) } }
+        pass(dayMonthShortYear, true) { (d, m, y) -> day(y.toInt(), m.toInt(), d.toInt()) }
+        pass(compact, true) { (d, m, y) -> day(y.toInt(), m.toInt(), d.toInt()) }
+        pass(monthYear, false) { (m, y) -> month(y.toInt(), m.toInt()) }
+        pass(wordYear, false) { (w, y) -> month(w)?.let { month(y.toInt(), it) } }
+        pass(wordShortYear, false) { (w, y) -> month(w)?.let { n -> recent(y.toInt(), today)?.let { month(it, n) } } }
+        pass(keywordMonthShortYear, false) { (m, y) -> recent(y.toInt(), today)?.let { month(it, m.toInt()) } }
+    }
+
     private val inputFormat = java.time.format.DateTimeFormatter.ofPattern("ddMMuuuu", Locale.ITALY)
         .withResolverStyle(java.time.format.ResolverStyle.STRICT)
     fun digits(date: LocalDate) = date.format(inputFormat)

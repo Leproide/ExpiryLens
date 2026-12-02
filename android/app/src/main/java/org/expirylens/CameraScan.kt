@@ -38,7 +38,8 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.atomic.AtomicBoolean
 
-private fun labelBitmap(source:Bitmap,dotted:Boolean):Bitmap {
+/** [mode] is one of LabelContrast.PLAIN, DOTTED, DOTTED_CLOSED; the ink polarity is chosen there. */
+private fun labelBitmap(source:Bitmap,mode:Int):Bitmap {
     val w=source.width;val h=source.height
     val rgb=IntArray(w*h)
     source.getPixels(rgb,0,w,0,0,w,h)
@@ -46,20 +47,16 @@ private fun labelBitmap(source:Bitmap,dotted:Boolean):Bitmap {
         val c=rgb[i]
         (((c ushr 16 and 255)*77+(c ushr 8 and 255)*150+(c and 255)*29) ushr 8).toByte()
     }
-    // Light lettering on a dark package needs dark ink for the contrast filter.
-    val histogram=IntArray(256)
-    for(pixel in pixels)histogram[pixel.toInt() and 255]++
-    if(histogram.take(112).sum()>pixels.size/2){
-        for(i in pixels.indices)pixels[i]=(255-(pixels[i].toInt() and 255)).toByte()
-    }
     val margin=16
     val boosted=Bitmap.createBitmap(w+2*margin,h+2*margin,Bitmap.Config.ARGB_8888)
     boosted.eraseColor(android.graphics.Color.WHITE)
-    boosted.setPixels(LabelContrast.enhance(pixels,w,h,dotted),0,w,margin,margin,w,h)
+    boosted.setPixels(LabelContrast.enhance(pixels,w,h,mode),0,w,margin,margin,w,h)
     return Bitmap.createScaledBitmap(boosted,(boosted.width*1.6).toInt(),(boosted.height*1.6).toInt(),true).also {
         if(it!==boosted)boosted.recycle()
     }
 }
+
+private const val VARIANTS=4
 
 private fun insideGuide(view:PreviewView, preview:Rect, guide:Rect):Bitmap? {
     if(preview.isEmpty || guide.isEmpty || view.previewStreamState.value!=PreviewView.StreamState.STREAMING)return null
@@ -99,7 +96,8 @@ private fun insideGuide(view:PreviewView, preview:Rect, guide:Rect):Bitmap? {
             if(closed.get()){bitmap.recycle();return}
             val image=InputImage.fromBitmap(bitmap,0)
             if(mode=="date")ocr.process(image).addOnSuccessListener{result->
-                val candidates=mutableSetOf<String>()
+                // The whole text too: a keyword can sit on the line above the date ("entro fine" / "08/27").
+                val candidates=Dates.labels(result.text).toMutableSet()
                 val lines=result.textBlocks.flatMap { it.lines }
                 // ML Kit sometimes puts the three date fields in different text blocks.
                 val bands=mutableListOf<MutableList<com.google.mlkit.vision.text.Text.Line>>()
@@ -125,8 +123,10 @@ private fun insideGuide(view:PreviewView, preview:Rect, guide:Rect):Bitmap? {
                     }
                     candidates.addAll(Dates.labels(group.joinToString(" ")))
                 }
+                // Two readings within two full cycles of variants: a date that only one
+                // variant can read (dot-matrix print, light ink) still becomes stable.
                 recentDates.addLast(candidates)
-                if(recentDates.size>4)recentDates.removeFirst()
+                if(recentDates.size>2*VARIANTS)recentDates.removeFirst()
                 val stable=candidates.filter { date -> manual || recentDates.count { date in it } >= 2 }.sorted()
                 if(stable.isNotEmpty()&&!closed.get()&&done.compareAndSet(false,true))
                     callback(stable.joinToString("|"))
@@ -139,12 +139,13 @@ private fun insideGuide(view:PreviewView, preview:Rect, guide:Rect):Bitmap? {
                 val crop=insideGuide(view,previewBounds,guideBounds)
                 if(crop==null)next()
                 else{
-                    if(singleRead.getAndSet(false))manualPasses=3
+                    if(singleRead.getAndSet(false))manualPasses=VARIANTS
                     val manual=manualPasses>0
-                    val variant=if(manual)3-manualPasses-- else pass++%3
+                    // 0: camera frame; 1-3: LabelContrast PLAIN, DOTTED, DOTTED_CLOSED.
+                    val variant=if(manual)VARIANTS-manualPasses-- else pass++%VARIANTS
                     if(mode!="date" || variant==0)recognize(crop,manual)
                     else worker.execute {
-                        val enhanced=runCatching{labelBitmap(crop,variant==2)}.getOrElse{crop}
+                        val enhanced=runCatching{labelBitmap(crop,variant-1)}.getOrElse{crop}
                         if(enhanced!==crop)crop.recycle()
                         executor.execute{recognize(enhanced,manual)}
                     }

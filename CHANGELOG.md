@@ -1,6 +1,20 @@
 <!-- ExpiryLens - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later -->
 # Changelog
 
+## 0.9.4 — 2026-12
+
+- Android, expiry OCR: the ink polarity is now chosen from the strongest local contrast,
+  not from the share of dark pixels (dim photos of black ink on yellow pasta were turned
+  into a negative and lost the text). New variant that joins dot-matrix dots into strokes;
+  a date only one variant can read still becomes stable (two readings in two cycles).
+- Date formats: month names and abbreviations in IT/EN/FR/DE/ES/PT/NL (`DEC 2027`,
+  `dic. 2027`, `DEC 24, 2026`, `24 dicembre 26`), `yyyy/mm/dd`, `EXP ddmmyyyy`, month with a
+  two-digit year after a keyword or a month name (`fine 08/27`, `DEC 27`, also with the
+  keyword on the line above). Dot-matrix misreadings corrected (`1Z` → `12`, `0B` → `08`,
+  slash read as `X`, year split by a space). A lone `L` is the lot marker, `IL 12 2027`
+  is no longer 11/12/2027, `L.11/12/2026` is no longer read as 01/11/2012.
+- README: "Reading the expiry date" section with the supported formats.
+
 ## 0.9.3 — 2026-12
 
 - Installer: asks for the countries of the regional (offline) catalog as ISO codes (default:

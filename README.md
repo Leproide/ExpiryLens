@@ -202,6 +202,28 @@ and asks Android to install it.
 > publisher's release key: synchronize the inventory, uninstall the old app,
 > install the new one and pair it again (one time only).
 
+### Reading the expiry date
+
+Frame only the date inside the viewfinder; tap **Read now** if it does not stop by itself.
+Each frame is read as taken and after three kinds of cleanup (local contrast,
+dot-matrix dots, dots joined into strokes); dark or light lettering is detected on its own.
+A date is proposed when it is read twice, and you always confirm it.
+
+| On the label | Saved as |
+|---|---|
+| `24/12/2026`, `24.12.26`, `24 12 26`, `2026-12-24`, `2026/12/24` | that day |
+| `24 DIC 2026`, `24 dicembre 26`, `DEC 24, 2026`, `24DEC26` | that day |
+| `EXP 241226`, `SCAD 24122026` | that day |
+| `08/2027`, `08.2027`, `fine 08/27`, `EXP 08/27` | month only (end of month in the calendar) |
+| `DEC 2027`, `dic. 2027`, `Dezember 2027`, `DEC 27` | month only |
+
+Month names and abbreviations are recognised in Italian, English, French, German,
+Spanish, Portuguese and Dutch. Common misreadings of dot-matrix prints are corrected
+(`1Z` → `12`, `0B` → `08`, a slash read as `X`, a year split by a space). A month
+with a two-digit year and no day is accepted only after a keyword (`fine`, `EXP`, `BB`, ...)
+or a month name, because `12/11` alone is usually a day and a month. Lot codes and
+times (`L 111124`, `00:22`) are ignored.
+
 ## Updates
 
 **The container updates itself.** Every `UPDATE_CHECK_HOURS` (default 6) and on
