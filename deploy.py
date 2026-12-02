@@ -97,6 +97,12 @@ MESSAGES = {
         "ask_user": "Administrator name [admin]: ",
         "ask_password": "Administrator password (at least 12 characters): ",
         "ask_lang": "Interface language: auto, en, it [auto]: ",
+        "ask_countries": "Countries of the offline catalog for phones, two-letter ISO codes separated by commas (e.g. IT or IT,CH) [{default}]: ",
+        "bad_countries": "Unknown country codes: {items}. Use two-letter ISO codes (IT, CH, DE, US, ...).",
+        "no_countries": "No valid country given: installation stopped, nothing was changed.",
+        "countries_offline": "The Open Food Facts country list cannot be downloaded now: enter the country tags directly\n(list: " + "https://static.openfoodfacts.org/data/taxonomies/countries.json" + ").",
+        "ask_country_tags": "Open Food Facts country tags separated by commas [en:italy]: ",
+        "bad_country_tag": "Invalid country tag: {tag} (expected, for example, en:italy).",
         "bad_password": "Invalid password",
         "bad_url": "Invalid address",
         "newer_installed": "Installed version {installed} is newer than {latest}: nothing to do.",
@@ -130,6 +136,12 @@ MESSAGES = {
         "ask_user": "Nome amministratore [admin]: ",
         "ask_password": "Password amministratore (almeno 12 caratteri): ",
         "ask_lang": "Lingua dell'interfaccia: auto, en, it [auto]: ",
+        "ask_countries": "Paesi del catalogo offline per i telefoni, codici ISO a due lettere separati da virgola (es. IT oppure IT,CH) [{default}]: ",
+        "bad_countries": "Codici paese sconosciuti: {items}. Usa i codici ISO a due lettere (IT, CH, DE, US, ...).",
+        "no_countries": "Nessun paese valido: installazione interrotta, nulla è stato modificato.",
+        "countries_offline": "Ora non riesco a scaricare l'elenco dei paesi di Open Food Facts: inserisci direttamente i tag\n(elenco: " + "https://static.openfoodfacts.org/data/taxonomies/countries.json" + ").",
+        "ask_country_tags": "Tag dei paesi di Open Food Facts separati da virgola [en:italy]: ",
+        "bad_country_tag": "Tag paese non valido: {tag} (atteso per esempio en:italy).",
         "bad_password": "Password non valida",
         "bad_url": "Indirizzo non valido",
         "newer_installed": "La versione installata {installed} è più recente di {latest}: nessuna azione.",
@@ -325,6 +337,72 @@ def atomic(path, text, mode=0o644):
     os.replace(f.name, path)
 
 
+COUNTRIES_URL = "https://static.openfoodfacts.org/data/taxonomies/countries.json"
+COUNTRY_TAG = re.compile(r"[a-z]{2}:[a-z0-9-]{1,80}")
+
+
+def country_tags():
+    """Official Open Food Facts country taxonomy: ISO code -> tag, English name -> tag.
+
+    Empty maps when the list cannot be downloaded (the installer then asks for tags)."""
+    try:
+        data = json.loads(fetch(COUNTRIES_URL, 5_000_000))
+    except (OSError, ValueError):
+        return {}, {}
+    codes, names = {}, {}
+    if not isinstance(data, dict):
+        return codes, names
+    for tag, entry in sorted(data.items()):
+        if not COUNTRY_TAG.fullmatch(tag) or not isinstance(entry, dict):
+            continue
+        code = (entry.get("country_code_2") or {}).get("en") if isinstance(entry.get("country_code_2"), dict) else None
+        if isinstance(code, str) and re.fullmatch(r"[A-Za-z]{2}", code.strip()):
+            codes.setdefault(code.strip().upper(), tag)
+        name = (entry.get("name") or {}).get("en") if isinstance(entry.get("name"), dict) else None
+        if isinstance(name, str) and name.strip():
+            names.setdefault(name.strip().lower(), tag)
+    return codes, names
+
+
+def region_hint(codes, names):
+    """ISO code of this system's region (it_IT, Italian_Italy...), else IT."""
+    candidates = [os.environ.get(k, "") for k in ("LC_ALL", "LC_CTYPE", "LANG")] + [locale.getlocale()[0] or ""]
+    tags = {v: k for k, v in codes.items()}
+    for value in candidates:
+        region = re.split(r"[._@]", value.replace("-", "_") + "_")[1] if "_" in value or "-" in value else ""
+        if region.upper() in codes:
+            return region.upper()
+        if region.lower() in names and names[region.lower()] in tags:  # Windows: Italian_Italy
+            return tags[names[region.lower()]]
+    return "IT" if "IT" in codes else next(iter(sorted(codes)), "IT")
+
+
+def ask_countries():
+    """CATALOG_COUNTRIES for the regional (offline) catalog, as Open Food Facts tags."""
+    codes, names = country_tags()
+    if codes:
+        default = region_hint(codes, names)
+        known = set(codes.values())
+        for _ in range(3):
+            raw = input(t("ask_countries", default=default)).strip() or default
+            items = [x.strip() for x in raw.replace(";", ",").split(",") if x.strip()]
+            tags = [codes.get(x.upper()) or (x.lower() if x.lower() in known else None) for x in items]
+            bad = [x for x, tag in zip(items, tags) if not tag]
+            if items and not bad:
+                return ",".join(dict.fromkeys(tags))
+            print(t("bad_countries", items=", ".join(bad) or "-"))
+        raise ValueError(t("no_countries"))
+    print(t("countries_offline"))
+    raw = input(t("ask_country_tags")).strip().lower() or "en:italy"
+    tags = [x.strip() for x in raw.replace(";", ",").split(",") if x.strip()]
+    for tag in tags:
+        if not COUNTRY_TAG.fullmatch(tag):
+            raise ValueError(t("bad_country_tag", tag=tag))
+    if not tags:
+        raise ValueError(t("no_countries"))
+    return ",".join(dict.fromkeys(tags))
+
+
 def configure(root):
     path = root / ".env"
     if path.exists():
@@ -349,8 +427,9 @@ def configure(root):
     lang = (input(t("ask_lang")).strip().lower() or "auto")
     if lang not in ("auto", "en", "it"):
         lang = "auto"
+    countries = ask_countries()
     fields = dict(ADMIN_USER=user, ADMIN_PASSWORD=password, PUBLIC_URL=url, BIND_PORT=port,
-                  BIND_ADDRESS="0.0.0.0", APP_LANG=lang, CATALOG_AUTO_UPDATE="true", CATALOG_COUNTRIES="en:italy")
+                  BIND_ADDRESS="0.0.0.0", APP_LANG=lang, CATALOG_AUTO_UPDATE="true", CATALOG_COUNTRIES=countries)
 
     def quote(value):
         # Docker Compose double-quoted dotenv values support escaped dollars and quotes.

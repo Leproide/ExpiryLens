@@ -3,6 +3,9 @@
 
 ## 0.9.2 — 2026-12
 
+- Installer: asks for the countries of the regional (offline) catalog as ISO codes (default:
+  the system region) and converts them to Open Food Facts tags with the official country
+  taxonomy; without network it accepts the tags directly.
 - Catalog build cache: `CATALOG_SQLITE_CACHE_MB` now defaults to 1024 MB, enough to keep the
   whole world catalog in memory during a full rebuild (documented in the README; use
   128-256 on machines with 1-2 GB of RAM).

@@ -130,15 +130,68 @@ def test_legacy_cron_line_removed_and_nothing_scheduled(deploy, root):
     assert 'schtasks", "/Create' not in source and '--auto-update' not in source
 
 
+# Shape of https://static.openfoodfacts.org/data/taxonomies/countries.json (excerpt)
+TAXONOMY = json.dumps({
+    'en:italy': {'name': {'en': 'Italy', 'it': 'Italia'}, 'country_code_2': {'en': 'IT'}, 'country_code_3': {'en': 'ITA'}},
+    'en:switzerland': {'name': {'en': 'Switzerland'}, 'country_code_2': {'en': 'CH'}},
+    'en:united-states': {'name': {'en': 'United States'}, 'country_code_2': {'en': 'US'}},
+    'en:republika-srpska': {'name': {'en': 'Republika Srpska'}, 'language_codes': {'en': 'sr'}},
+    'bad key': {'country_code_2': {'en': 'XX'}},
+}).encode()
+
+
+@pytest.mark.parametrize('answers,expected', [
+    (['', ], 'en:italy'),                              # default from the system region (it_IT)
+    (['US'], 'en:united-states'),
+    (['it,CH; it'], 'en:italy,en:switzerland'),        # case, separators and duplicates
+    (['en:switzerland'], 'en:switzerland'),            # a tag of the taxonomy is accepted as is
+    (['ZZ', 'xx', 'CH'], 'en:switzerland'),            # unknown codes: asked again
+])
+def test_ask_countries(deploy, monkeypatch, capsys, answers, expected):
+    monkeypatch.setattr(deploy, 'fetch', lambda url, limit=0: TAXONOMY)
+    monkeypatch.setenv('LANG', 'it_IT.UTF-8')
+    replies = iter(answers)
+    monkeypatch.setattr('builtins.input', lambda prompt='': next(replies))
+    assert deploy.ask_countries() == expected
+
+
+def test_ask_countries_gives_up_and_windows_region(deploy, monkeypatch):
+    monkeypatch.setattr(deploy, 'fetch', lambda url, limit=0: TAXONOMY)
+    monkeypatch.setattr('builtins.input', lambda prompt='': 'XX')
+    with pytest.raises(ValueError):
+        deploy.ask_countries()
+    for key in ('LC_ALL', 'LC_CTYPE', 'LANG'):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(deploy.locale, 'getlocale', lambda: ('Italian_Switzerland', '1252'))
+    codes, names = deploy.country_tags()
+    assert codes == {'IT': 'en:italy', 'CH': 'en:switzerland', 'US': 'en:united-states'}
+    assert deploy.region_hint(codes, names) == 'CH'
+
+
+def test_ask_countries_offline(deploy, monkeypatch):
+    def down(url, limit=0):
+        raise OSError('no network')
+    monkeypatch.setattr(deploy, 'fetch', down)
+    monkeypatch.setattr('builtins.input', lambda prompt='': '')
+    assert deploy.ask_countries() == 'en:italy'
+    monkeypatch.setattr('builtins.input', lambda prompt='': 'en:italy, EN:France')
+    assert deploy.ask_countries() == 'en:italy,en:france'
+    monkeypatch.setattr('builtins.input', lambda prompt='': 'italy')
+    with pytest.raises(ValueError):
+        deploy.ask_countries()
+
+
 def test_configure_writes_env(deploy, tmp_path, monkeypatch):
     """Interactive install: answers end up quoted in a new .env (never overwritten)."""
-    answers = iter(['65088', 'http://192.168.1.100:65088', 'admin', 'it'])
+    answers = iter(['65088', 'http://192.168.1.100:65088', 'admin', 'it', 'it, ch'])
     monkeypatch.setattr('builtins.input', lambda prompt='': next(answers))
+    monkeypatch.setattr(deploy, 'fetch', lambda url, limit=0: TAXONOMY)
     monkeypatch.setattr(deploy.getpass, 'getpass', lambda prompt='': 'pa$s"wo\\rd!1234')
     deploy.configure(tmp_path)
     env = (tmp_path / '.env').read_text(encoding='utf-8')
     assert 'ADMIN_PASSWORD="pa$$s\\"wo\\\\rd!1234"\n' in env
     assert 'PUBLIC_URL="http://192.168.1.100:65088"' in env and 'APP_LANG="it"' in env
+    assert 'CATALOG_COUNTRIES="en:italy,en:switzerland"' in env
     if os.name != 'nt':
         assert (tmp_path / '.env').stat().st_mode & 0o777 == 0o600
     deploy.configure(tmp_path)  # existing .env is reused, not rewritten

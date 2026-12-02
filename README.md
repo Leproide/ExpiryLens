@@ -74,10 +74,16 @@ sh install.sh "$HOME/expirylens"   # chosen folder
 ```
 
 The installer asks for port, the address the phones will use, administrator
-name/password and interface language, then pulls the image **pinned by digest
+name/password, interface language and the countries of the offline catalog, then pulls the image **pinned by digest
 in a signed release manifest**. An existing `.env` is reused. Nothing is
 scheduled on the host: the container updates itself (see below); an old
 `ExpiryLens-…` scheduled task or cron line left by 0.7.x is removed automatically.
+
+Countries are entered as two-letter ISO codes, comma separated (`IT`, `IT,CH`, ...). The
+accepted codes and tags are those of the official
+[Open Food Facts country list](https://static.openfoodfacts.org/data/taxonomies/countries.json)
+(field `country_code_2` for the code, top-level key such as `en:italy` for the tag).
+See `CATALOG_COUNTRIES` below to change them later.
 
 At the end the installer registers the console authenticator (see
 [Authenticator](#authenticator-totp)): scan the QR code with the app and type a code.
@@ -249,6 +255,14 @@ See [.env.example](.env.example). Main keys: `ADMIN_USER`, `ADMIN_PASSWORD`
 (≥ 12 characters; changing it signs out every session and voids unused pairing
 codes), `PUBLIC_URL`, `BIND_ADDRESS`, `BIND_PORT`, `APP_LANG`, `TRUST_PROXY`,
 `CATALOG_*`, `UPDATE_*`.
+
+**`CATALOG_COUNTRIES`** (default `en:italy`): countries of the **regional catalog**, the smaller
+one that phones can download for offline use. Searches through the server always use the
+world catalog. The installer asks for two-letter ISO codes (`IT`, `IT,CH`, ...; default: the
+region of the system) and converts them with the official
+[Open Food Facts country list](https://static.openfoodfacts.org/data/taxonomies/countries.json);
+in `.env` the value is a comma-separated list of tags such as `en:italy,en:switzerland`.
+Changing it rebuilds the catalogs at the next update.
 
 **`CATALOG_SQLITE_CACHE_MB`** (default `1024`, range 16-4096): RAM used as SQLite cache while
 the catalogs are built. With 1024 the whole world catalog (about 500 MB) stays in memory

@@ -74,10 +74,15 @@ sh install.sh "$HOME/expirylens"   # cartella a scelta
 ```
 
 L'installatore chiede porta, indirizzo usato dai telefoni, nome e password
-dell'amministratore e lingua, poi scarica l'immagine **fissata per digest in un
+dell'amministratore, lingua e paesi del catalogo offline, poi scarica l'immagine **fissata per digest in un
 manifest di release firmato**. Un `.env` già presente viene riutilizzato. Sull'host non
 viene pianificato nulla: il container si aggiorna da solo (vedi sotto); la vecchia
 attività `ExpiryLens-…` o riga cron lasciata dalla 0.7.x viene rimossa da sola.
+
+I paesi si inseriscono come codici ISO a due lettere separati da virgola (`IT`, `IT,CH`, ...).
+Codici e tag accettati sono quelli dell'[elenco ufficiale dei paesi di Open Food Facts](https://static.openfoodfacts.org/data/taxonomies/countries.json)
+(campo `country_code_2` per il codice, chiave principale come `en:italy` per il tag).
+Per cambiarli in seguito vedi `CATALOG_COUNTRIES` più sotto.
 
 Alla fine l'installatore registra l'autenticatore della console (vedi
 [Autenticatore](#autenticatore-totp)): inquadra il QR code con l'app e inserisci un codice.
@@ -254,6 +259,14 @@ Vedi [.env.example](.env.example). Chiavi principali: `ADMIN_USER`, `ADMIN_PASSW
 (≥ 12 caratteri; cambiarla chiude tutte le sessioni e annulla i codici di
 abbinamento non usati), `PUBLIC_URL`, `BIND_ADDRESS`, `BIND_PORT`, `APP_LANG`,
 `TRUST_PROXY`, `CATALOG_*`, `UPDATE_*`.
+
+**`CATALOG_COUNTRIES`** (predefinito `en:italy`): paesi del **catalogo regionale**, quello più
+piccolo che i telefoni possono scaricare per l'uso offline. Le ricerche tramite il server usano
+sempre il catalogo mondiale. L'installatore chiede i codici ISO a due lettere (`IT`, `IT,CH`, ...;
+predefinito: la regione del sistema) e li converte con
+l'[elenco ufficiale dei paesi di Open Food Facts](https://static.openfoodfacts.org/data/taxonomies/countries.json);
+nel `.env` il valore è un elenco di tag separati da virgola, per esempio `en:italy,en:switzerland`.
+Se lo cambi, i cataloghi vengono ricostruiti al prossimo aggiornamento.
 
 **`CATALOG_SQLITE_CACHE_MB`** (predefinito `1024`, da 16 a 4096): RAM usata come cache SQLite
 mentre si costruiscono i cataloghi. Con 1024 l'intero catalogo mondiale (circa 500 MB) resta in
