@@ -1,6 +1,12 @@
 <!-- ExpiryLens - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later -->
 # Changelog
 
+## 0.9.2 — 2026-12
+
+- Catalog build cache: `CATALOG_SQLITE_CACHE_MB` now defaults to 1024 MB, enough to keep the
+  whole world catalog in memory during a full rebuild (documented in the README; use
+  128-256 on machines with 1-2 GB of RAM).
+
 ## 0.9.1 — 2026-12
 
 - Faster catalog import (about 2.5x on the food snapshot in our measurement, same

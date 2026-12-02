@@ -8,7 +8,8 @@
 > **Il primo download del catalogo prodotti richiede molto tempo.** Il server scarica
 > i dati di Open Food Facts, svariati GB, e poi li converte nel proprio catalogo.
 > Il catalogo finale è molto più piccolo, di solito sotto 1 GB, ma durante il download
-> serve quello spazio libero temporaneo. L'avanzamento si vede nella console, sezione
+> serve quello spazio libero temporaneo, e fino a circa 1 GB di RAM durante la conversione
+> (`CATALOG_SQLITE_CACHE_MB`, vedi [Configurazione](#configurazione)). L'avanzamento si vede nella console, sezione
 > **Cataloghi**. Per gli alimenti gli aggiornamenti successivi scaricano solo le modifiche.
 
 Inventario domestico condiviso con le scadenze, self-hosted. L'app Android legge
@@ -252,7 +253,15 @@ cartella (`-Directory` / argomento). Il `.env` viene riusato, `app/` viene creat
 Vedi [.env.example](.env.example). Chiavi principali: `ADMIN_USER`, `ADMIN_PASSWORD`
 (≥ 12 caratteri; cambiarla chiude tutte le sessioni e annulla i codici di
 abbinamento non usati), `PUBLIC_URL`, `BIND_ADDRESS`, `BIND_PORT`, `APP_LANG`,
-`TRUST_PROXY`, `CATALOG_*` (`CATALOG_SQLITE_CACHE_MB`: RAM usata per costruire i cataloghi, predefinita 256), `UPDATE_*`.
+`TRUST_PROXY`, `CATALOG_*`, `UPDATE_*`.
+
+**`CATALOG_SQLITE_CACHE_MB`** (predefinito `1024`, da 16 a 4096): RAM usata come cache SQLite
+mentre si costruiscono i cataloghi. Con 1024 l'intero catalogo mondiale (circa 500 MB) resta in
+memoria durante una ricostruzione completa e il disco viene scritto quasi solo alla fine: conta
+con dischi lenti e con Docker Desktop su Windows, dove la cartella dati passa dalla condivisione
+file. La memoria viene usata solo durante l'import e poi liberata. Su macchine con 1-2 GB di RAM
+imposta `128`-`256`: la ricostruzione è più lenta ma non può esaurire la memoria. Gli
+aggiornamenti incrementali sono piccoli e non ne risentono.
 
 ## Sviluppo
 

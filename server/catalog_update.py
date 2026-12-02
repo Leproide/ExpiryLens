@@ -71,13 +71,14 @@ def rows(source):
 # SQLite settings for the files being built. They live in a new generation
 # folder and are published only after quick_check and an explicit fsync, so a
 # crash just leaves a folder that the next run deletes: no journal on disk and no
-# per-commit sync are needed. A large page cache avoids re-reading the B-tree
-# from disk (slow through Docker Desktop's file sharing on Windows).
+# per-commit sync are needed. A large page cache keeps the B-tree in memory
+# (the world catalog is about 500 MB), avoiding disk traffic that is slow through
+# Docker Desktop's file sharing on Windows. Lower it on small machines.
 def _cache_mb():
     try:
-        return min(4096, max(16, int(os.getenv('CATALOG_SQLITE_CACHE_MB', '256') or 256)))
+        return min(4096, max(16, int(os.getenv('CATALOG_SQLITE_CACHE_MB', '1024') or 1024)))
     except ValueError:  # a typo in .env must not stop the server
-        return 256
+        return 1024
 
 
 CACHE_MB = _cache_mb()

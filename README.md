@@ -8,7 +8,8 @@
 > **The first product catalog download takes a long time.** The server downloads
 > the Open Food Facts data, several GB, and then converts it into its own catalog.
 > The final catalog is much smaller, usually under 1 GB, but the download needs that
-> much free space temporarily. Progress is shown in the console, **Catalogs** section;
+> much free space temporarily, and up to about 1 GB of RAM during the conversion
+> (`CATALOG_SQLITE_CACHE_MB`, see [Configuration](#configuration)). Progress is shown in the console, **Catalogs** section;
 > later food catalog updates only fetch the changes.
 
 Self-hosted shared home inventory with expiry dates. The Android app reads the
@@ -247,7 +248,15 @@ folder (`-Directory` / folder argument). The `.env` is reused and `app/` is crea
 See [.env.example](.env.example). Main keys: `ADMIN_USER`, `ADMIN_PASSWORD`
 (≥ 12 characters; changing it signs out every session and voids unused pairing
 codes), `PUBLIC_URL`, `BIND_ADDRESS`, `BIND_PORT`, `APP_LANG`, `TRUST_PROXY`,
-`CATALOG_*` (`CATALOG_SQLITE_CACHE_MB`: RAM used to build the catalogs, default 256), `UPDATE_*`.
+`CATALOG_*`, `UPDATE_*`.
+
+**`CATALOG_SQLITE_CACHE_MB`** (default `1024`, range 16-4096): RAM used as SQLite cache while
+the catalogs are built. With 1024 the whole world catalog (about 500 MB) stays in memory
+during a full rebuild, so the disk is written mostly at the end: this matters with slow
+storage and with Docker Desktop on Windows, where the data folder goes through file
+sharing. The memory is used only during the import and released afterwards. On machines
+with 1-2 GB of RAM set `128`-`256`: the rebuild is slower but cannot exhaust the memory.
+Incremental updates are small and are not affected.
 
 ## Development
 
