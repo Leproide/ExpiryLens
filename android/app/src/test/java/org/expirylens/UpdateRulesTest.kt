@@ -33,6 +33,38 @@ class UpdateRulesTest {
     assertFalse(UpdateRules.snoozed("app|0.9.6|0.9.5|",day.plusDays(1),"app|0.9.6|0.9.5|",day.toEpochDay()))
     assertFalse(UpdateRules.snoozed("app|0.9.7|0.9.5|",day,"app|0.9.6|0.9.5|",day.toEpochDay()))
  }
+ @Test fun sounds(){
+    assertTrue(UpdateRules.soundAllowed("content","media"))
+    assertTrue(UpdateRules.soundAllowed("content","settings"))
+    for((scheme,authority) in listOf("file" to "","content" to "org.expirylens.updates","content" to "com.evil.provider","http" to "media",null to null))
+        assertFalse(UpdateRules.soundAllowed(scheme,authority))
+ }
+ @Test fun groups(){
+    val a=UpdateRules.groupKey("80025825","Panna","2026-12-15","Frigo","expiry")
+    assertEquals(a,UpdateRules.groupKey("80025825","Panna","2026-12-15","Frigo","expiry"))
+    assertNotEquals(a,UpdateRules.groupKey("80025825","Panna","2026-12-16","Frigo","expiry"))
+    // The separator cannot be confused with the values.
+    assertNotEquals(UpdateRules.groupKey("a","b c","","",""),UpdateRules.groupKey("a b","c","","",""))
+ }
+ @Test fun hourlyNotice(){
+    val hour=3_600_000L
+    assertEquals(UpdateRules.Notice.ALERT,UpdateRules.notice(true,true,9,false,true,0))          // first notice of the morning
+    assertEquals(UpdateRules.Notice.NONE,UpdateRules.notice(true,true,6,false,true,0))           // too early
+    assertEquals(UpdateRules.Notice.SILENT,UpdateRules.notice(true,false,23,false,true,hour))    // changed at night: no sound
+    assertEquals(UpdateRules.Notice.SILENT,UpdateRules.notice(true,false,15,true,true,hour))     // changed after "enough for today"
+    assertEquals(UpdateRules.Notice.ALERT,UpdateRules.notice(false,false,15,false,true,hour))    // same list, one hour later
+    assertEquals(UpdateRules.Notice.NONE,UpdateRules.notice(false,false,15,false,true,20*60_000L))
+    assertEquals(UpdateRules.Notice.NONE,UpdateRules.notice(false,false,15,true,true,hour))      // snoozed today
+    assertEquals(UpdateRules.Notice.NONE,UpdateRules.notice(false,false,15,false,false,hour))    // option off
+    assertEquals(UpdateRules.Notice.NONE,UpdateRules.notice(false,false,22,false,true,hour))     // night
+    val rome=ZoneId.of("Europe/Rome");val now=ZonedDateTime.of(2026,12,8,10,30,0,0,rome)
+    val last=now.minusMinutes(20).toInstant().toEpochMilli()
+    assertEquals(now.plusMinutes(40),UpdateRules.nextAlarm(now,9,true,last))
+    assertEquals(now.plusMinutes(1),UpdateRules.nextAlarm(now,9,true,now.minusHours(3).toInstant().toEpochMilli()))
+    assertEquals(ZonedDateTime.of(2026,12,9,9,0,0,0,rome),UpdateRules.nextAlarm(now,9,false,last))
+    val late=ZonedDateTime.of(2026,12,8,21,30,0,0,rome)
+    assertEquals(ZonedDateTime.of(2026,12,9,9,0,0,0,rome),UpdateRules.nextAlarm(late,9,true,late.minusMinutes(10).toInstant().toEpochMilli()))
+ }
  @Test fun reminderTimes(){
     val rome=ZoneId.of("Europe/Rome")
     assertEquals(ZonedDateTime.of(2026,12,2,9,0,0,0,rome),UpdateRules.nextReminder(ZonedDateTime.of(2026,12,2,8,59,0,0,rome),9))

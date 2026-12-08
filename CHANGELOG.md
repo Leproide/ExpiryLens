@@ -1,6 +1,28 @@
 <!-- ExpiryLens - Author: https://github.com/Leproide - SPDX-License-Identifier: GPL-3.0-or-later -->
 # Changelog
 
+## 0.9.6 — 2026-12
+
+- Edit registered products: identical units are one row with their count; "Edit" changes
+  expiry, location and quantity of the group. New sync operation `update` (expiry and
+  location only, idempotent, a consumed item stays consumed, unknown ids create nothing);
+  the sync response lists `features` so the app enables editing only with a server that
+  accepts it. If a rolled-back server refuses a batch with edits, the queued edits are
+  dropped instead of blocking synchronization. The group is re-read inside the edit
+  transaction: units removed or changed meanwhile are not touched.
+- Notification sound: chosen with the phone's sound picker (only MediaStore or system
+  default sounds are accepted); a new channel is created for each sound. Shortcut to the
+  system notification settings of the channel.
+- Reminders: an edited expiry updates the open notice.
+- `gradlew.bat`: wrapper checksum computed with .NET only; `Get-FileHash` failed when the
+  build was started from PowerShell 7 (Windows PowerShell inherits its PSModulePath).
+- Permissions: after pairing and at the first start of every app version, the app asks for
+  what is still missing (notifications on Android 13+, then battery optimization exclusion),
+  also on phones updated from older versions with notifications already on.
+- "Repeat every hour", on by default: the expiry notice rings again every hour from 08:00 to
+  22:00 (alarm with `setAndAllowWhileIdle`) until "Enough for today" in the notification;
+  changes at night or after the snooze update the notice silently.
+
 ## 0.9.5 — 2026-12
 
 - Android updates: at every opening the app compares its version with the paired server

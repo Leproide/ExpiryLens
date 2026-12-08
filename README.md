@@ -215,6 +215,32 @@ the app is not used for a while. On Xiaomi, Samsung, Huawei and similar phones
 also allow autostart or set the app as never sleeping. A force stop cancels
 the reminders until the app is opened again.
 
+**Permissions.** Right after pairing, and at the first start of every new app
+version, the app asks only for what is still missing: notifications (Android 13+),
+then the exclusion from battery optimization. The camera is asked at the first scan
+and "install unknown apps" at the first update, when they are needed; daily alarms
+and the restart after a reboot need no confirmation.
+
+**Repeat every hour** (on by default): while products are about to expire, the
+notice rings again every hour from 8 to 22 until you tap **Enough for today** in the
+notification; it starts again the next morning. A notice changed at night or after
+**Enough for today** is updated without sound. Hourly alarms need **Allow in
+background**: otherwise Android can limit them to a few a day.
+
+**Notification sound.** In **Settings → Notifications**, **Choose sound** opens the
+phone's sound picker (default, silent or any notification sound of the phone);
+**Other notification settings** opens the system page for vibration, lock screen
+and the rest. Android does not let an app change the sound of an existing
+notification channel, so each new sound creates a new channel and deletes the old
+one: settings changed by hand on the old channel start again from the defaults.
+
+**Editing products.** Identical units (same product, expiry and location) are one
+row with their count (`×3`). The row menu has **Edit**: expiry, location and
+quantity of the whole group; with fewer units the extra ones are removed, with more
+new ones are added. A product consumed meanwhile on another phone is not brought
+back by an edit. With a paired server, editing needs server 0.9.6 or later: with an
+older server saving stays disabled, with a notice.
+
 > Builds up to 0.7.x were signed with a debug key. Releases from 0.8.0 use the
 > publisher's release key: synchronize the inventory, uninstall the old app,
 > install the new one and pair it again (one time only).

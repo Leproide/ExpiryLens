@@ -216,6 +216,34 @@ promemoria se l'app non viene usata per un po'. Su Xiaomi, Samsung, Huawei e sim
 consenti anche l'avvio automatico o imposta l'app come mai in sospensione. Un
 arresto forzato annulla i promemoria finché l'app non viene riaperta.
 
+**Permessi.** Subito dopo l'associazione, e al primo avvio di ogni nuova versione
+dell'app, l'app chiede solo ciò che ancora manca: notifiche (Android 13+), poi
+l'esclusione dall'ottimizzazione batteria. La fotocamera viene chiesta alla prima
+scansione e "installa app sconosciute" al primo aggiornamento, quando servono;
+allarmi giornalieri e riavvio dopo il reboot non richiedono conferme.
+
+**Notifica continua** (attiva di default): finché ci sono prodotti in scadenza, la
+notifica suona di nuovo ogni ora dalle 8 alle 22 finché non tocchi **Basta per oggi**
+nella notifica; riparte la mattina dopo. Una notifica cambiata di notte o dopo
+**Basta per oggi** si aggiorna senza suono. Gli allarmi orari richiedono **Consenti in
+background**: altrimenti Android può limitarli a pochi al giorno.
+
+**Suono di notifica.** In **Impostazioni → Notifiche**, **Scegli suono** apre il
+selettore dei suoni del telefono (predefinito, silenzioso o uno qualsiasi dei suoni
+di notifica del telefono); **Altre impostazioni di notifica** apre la pagina di
+sistema per vibrazione, schermata di blocco e il resto. Android non permette a
+un'app di cambiare il suono di un canale di notifica esistente, quindi ogni nuovo
+suono crea un nuovo canale ed elimina il vecchio: le impostazioni cambiate a mano
+sul vecchio canale ripartono da quelle predefinite.
+
+**Modifica dei prodotti.** Le confezioni identiche (stesso prodotto, scadenza e
+posizione) sono una riga con il numero (`×3`). Il menu della riga ha **Modifica**:
+scadenza, posizione e quantità di tutto il gruppo; con meno confezioni quelle in
+più vengono rimosse, con più ne vengono aggiunte. Un prodotto consumato nel
+frattempo su un altro telefono non torna in vita con una modifica. Con un server
+associato serve il server 0.9.6 o successivo: con un server più vecchio il
+salvataggio resta disattivato, con un avviso.
+
 > Fino alla 0.7.x l'app era firmata con la chiave di debug. Dalla 0.8.0 è firmata
 > con la chiave di release: sincronizza l'inventario, disinstalla la vecchia app,
 > installa la nuova e riassociala (una sola volta).

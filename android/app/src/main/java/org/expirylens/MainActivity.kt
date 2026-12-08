@@ -176,6 +176,10 @@ private fun left(item:JSONObject)=ChronoUnit.DAYS.between(LocalDate.now(),LocalD
     var records by remember{mutableStateOf(emptyList<JSONObject>())}
     var monthOnly by remember { mutableStateOf(false) }
     var removal by remember { mutableStateOf<JSONObject?>(null) }
+    // Group being edited (units with the same EAN, name, expiry, location and kind) and its draft values.
+    var editing by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var editExpiry by remember { mutableStateOf("") };var editMonthOnly by remember { mutableStateOf(false) }
+    var editLocation by remember { mutableStateOf("") };var editQty by remember { mutableStateOf("1") };var editPlaceMenu by remember { mutableStateOf(false) }
     var status by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)}
     var ean by remember{mutableStateOf("")};var name by remember{mutableStateOf("")};var expiry by remember{mutableStateOf("")};var kind by remember{mutableStateOf("unknown")}
     var location by remember{mutableStateOf(store.prefs.getString("lastLocation",null) ?: ctx.getString(R.string.place_fridge))}
@@ -192,10 +196,15 @@ private fun left(item:JSONObject)=ChronoUnit.DAYS.between(LocalDate.now(),LocalD
     fun refresh(){scope.launch{records=withContext(Dispatchers.IO){store.items()};installed=store.prefs.getString("catalogInstalledScope","").orEmpty()}}
     fun task(block:()->Unit,after:()->Unit={}){if(busy)return;scope.launch{busy=true;status="";try{withContext(Dispatchers.IO){block()};after();refresh()}catch(e:CancellationException){throw e}catch(e:Exception){status=e.message?:ctx.getString(R.string.operation_failed)}finally{busy=false}}}
     fun choosePlace(value:String){
-        location=value
         places=places+value
-        store.prefs.edit().putString("lastLocation",value).putStringSet("places",places).apply()
-        placeMenu=false
+        if(screen=="modify"){editLocation=value;store.prefs.edit().putStringSet("places",places).apply()}
+        else{location=value;store.prefs.edit().putString("lastLocation",value).putStringSet("places",places).apply()}
+        placeMenu=false;editPlaceMenu=false
+    }
+    fun startEdit(group:List<JSONObject>){
+        val first=group.first()
+        editing=group;editMonthOnly=false;editExpiry=Dates.digits(LocalDate.parse(first.getString("expiry")))
+        editLocation=first.optString("location");editQty=group.size.toString();status="";screen="modify"
     }
     newPlace?.let{draft->
         AlertDialog(onDismissRequest={newPlace=null},title={Text(stringResource(R.string.new_place))},
@@ -233,16 +242,63 @@ private fun left(item:JSONObject)=ChronoUnit.DAYS.between(LocalDate.now(),LocalD
             catch(e:android.content.ActivityNotFoundException){openAppSettings()}
         }
     }
-    // Asked once, right after notifications are allowed: without it reminders can arrive late.
-    fun afterNotificationsOn(){if(!unrestricted() && !store.prefs.getBoolean("requestedBattery",false))requestBattery()}
+    val appVersion=remember{runCatching{ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName}.getOrNull().orEmpty()}
+    // Asked once per app version, right after notifications are allowed: without it reminders
+    // and the hourly notice can arrive late. Later only from the button in Settings.
+    fun afterNotificationsOn(){
+        if(unrestricted() || store.prefs.getString("batteryAsked","")==appVersion)return
+        store.prefs.edit().putString("batteryAsked",appVersion).apply()
+        requestBattery()
+    }
     fun openNotificationSettings(){
         val manager=ctx.getSystemService(android.app.NotificationManager::class.java)
-        val blocked=manager.getNotificationChannel("expiry")?.importance==android.app.NotificationManager.IMPORTANCE_NONE
+        val blocked=manager.getNotificationChannel(ReminderWorker.channel(ctx))?.importance==android.app.NotificationManager.IMPORTANCE_NONE
         val intent=android.content.Intent(if(blocked && manager.areNotificationsEnabled())
             android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS else android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,ctx.packageName)
-            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID,"expiry")
+            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID,ReminderWorker.channel(ctx))
         ctx.startActivity(intent)
+    }
+    fun openChannelSettings(){
+        ReminderWorker.ensureChannel(ctx)
+        runCatching{ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,ctx.packageName)
+            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID,ReminderWorker.channel(ctx)))}
+    }
+    var repeatHourly by remember{mutableStateOf(store.prefs.getBoolean("repeatHourly",true))}
+    var soundTick by remember{mutableIntStateOf(0)}
+    var soundName by remember{mutableStateOf("")}
+    LaunchedEffect(resumes,soundTick){
+        soundName=withContext(Dispatchers.IO){
+            val channel=ctx.getSystemService(android.app.NotificationManager::class.java).getNotificationChannel(ReminderWorker.channel(ctx))
+            val sound=channel?.sound
+            when{
+                channel==null || sound==android.provider.Settings.System.DEFAULT_NOTIFICATION_URI->ctx.getString(R.string.sound_default)
+                sound==null->ctx.getString(R.string.sound_silent)
+                else->runCatching{android.media.RingtoneManager.getRingtone(ctx,sound)?.getTitle(ctx)}.getOrNull()?:ctx.getString(R.string.sound_custom)
+            }
+        }
+    }
+    // System sound picker; the returned sound is checked in ReminderWorker.setSound.
+    val soundPicker=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
+        val data=result.data
+        if(result.resultCode==android.app.Activity.RESULT_OK && data!=null){
+            @Suppress("DEPRECATION") val uri=data.getParcelableExtra<android.net.Uri>(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            status=ctx.getString(if(ReminderWorker.setSound(ctx,uri))R.string.sound_saved else R.string.sound_invalid)
+            soundTick++;ReminderWorker.now(ctx)
+        }
+    }
+    fun chooseSound(){
+        ReminderWorker.ensureChannel(ctx)
+        val current=ctx.getSystemService(android.app.NotificationManager::class.java).getNotificationChannel(ReminderWorker.channel(ctx))?.sound
+        val intent=android.content.Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER)
+            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE,android.media.RingtoneManager.TYPE_NOTIFICATION)
+            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT,true)
+            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT,true)
+            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI,android.provider.Settings.System.DEFAULT_NOTIFICATION_URI)
+            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,current)
+            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TITLE,ctx.getString(R.string.notification_sound))
+        try{soundPicker.launch(intent)}catch(e:android.content.ActivityNotFoundException){openChannelSettings()}
     }
     val notifications=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->
         noticeEnabled=enabled()
@@ -269,9 +325,25 @@ private fun left(item:JSONObject)=ChronoUnit.DAYS.between(LocalDate.now(),LocalD
         expiry=if(monthOnly)label.substring(5,7)+label.take(4) else Dates.digits(LocalDate.parse(label))
     }
     fun reset(){monthOnly=false;ean="";name="";originalName="";expiry="";kind="unknown";qty="1";candidates=emptyList();status=""}
-    fun associate(payload:String){val label=deviceName.trim();task({store.pair(payload,label);ReminderWorker.now(ctx);CatalogWorker.now(ctx)},{paired=true;pairJson="";screen="home";if(Build.VERSION.SDK_INT>=33 && !store.prefs.getBoolean("requestedNotifications",false) && store.prefs.getBoolean("remindersEnabled",true))enableNotifications()})}
+    fun associate(payload:String){val label=deviceName.trim();task({store.pair(payload,label);ReminderWorker.now(ctx);CatalogWorker.now(ctx)},{paired=true;pairJson="";screen="home"})}
     fun resolve(){val code=ean;screen="loading";status="";scope.launch{try{val found=withContext(Dispatchers.IO){store.resolveProduct(code)};name=found.name.orEmpty();originalName=name;lookupState=found.state;if(name.isBlank())screen="unknown" else if(expiry.isEmpty())scan("date")else screen="edit"}catch(e:CancellationException){throw e}catch(e:Exception){lookupState="offline";screen="unknown";status=e.message?:ctx.getString(R.string.lookup_failed)}}}
     val importer=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)task({ctx.contentResolver.openInputStream(uri)!!.use{store.importCatalog(it)}},{status=ctx.getString(R.string.catalog_imported)})}
+    // At the first start of each app version (and right after pairing): ask for what the
+    // reminders need and is still missing, notifications (Android 13+) then exclusion from
+    // battery optimization. Camera and "install unknown apps" are asked when used.
+    LaunchedEffect(paired){
+        if(!paired || !store.prefs.getBoolean("remindersEnabled",true) || store.prefs.getString("permissionsChecked","")==appVersion)return@LaunchedEffect
+        store.prefs.edit().putString("permissionsChecked",appVersion).apply()
+        ReminderWorker.ensureChannel(ctx)
+        when{
+            ReminderWorker.allowed(ctx)->afterNotificationsOn()
+            Build.VERSION.SDK_INT>=33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED->{
+                store.prefs.edit().putBoolean("requestedNotifications",true).apply()
+                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            // Turned off in the system settings: the Notifications panel shows it, no page opened by itself.
+        }
+    }
     LaunchedEffect(Unit){while(true){if(!busy){records=withContext(Dispatchers.IO){store.items()};installed=store.prefs.getString("catalogInstalledScope","").orEmpty()};delay(3000)}}
     BackHandler(screen!="home"&&screen!="welcome"){
         if(!busy&&screen!="loading")screen=when(screen){"date"->"edit";"pair"->"welcome";else->if(paired)"home" else "welcome"}
@@ -326,9 +398,11 @@ private fun left(item:JSONObject)=ChronoUnit.DAYS.between(LocalDate.now(),LocalD
                 val filtered=records.filter{(query.isBlank()||it.getString("name").contains(query,true)||it.getString("ean").contains(query))&&when(filter){"ok"->left(it)>limit;"expired"->left(it)<0;"due"->left(it) in 0L..limit.toLong();else->true}}
                 LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(1.dp)){
                     if(filtered.isEmpty())item{PanelCard{Section(stringResource(if(records.isEmpty())R.string.empty_title else R.string.no_results),stringResource(if(records.isEmpty())R.string.empty_text else R.string.no_results_text))}}
-                    items(filtered,key={it.getString("id")}){item->val remaining=left(item);val color=if(remaining<0)MaterialTheme.colorScheme.error else if(remaining<=limit)MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                    // Identical units are one row with their count; "remove" takes away one unit.
+                    val groups=filtered.groupBy{Store.groupKey(it)}.values.toList()
+                    items(groups,key={it.first().getString("id")}){group->val item=group.first();val remaining=left(item);val color=if(remaining<0)MaterialTheme.colorScheme.error else if(remaining<=limit)MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
                         var expanded by remember{mutableStateOf(false)}
-                        ListItem(headlineContent={Text(item.getString("name"),maxLines=2,overflow=TextOverflow.Ellipsis)},
+                        ListItem(headlineContent={Text(item.getString("name")+(if(group.size>1)" ×${group.size}" else ""),maxLines=2,overflow=TextOverflow.Ellipsis)},
                             supportingContent={Column{
                                 Text(LocalDate.parse(item.getString("expiry")).format(DateFormat)+" · "+item.optString("location"))
                                 if(expanded)Text(stringResource(when(item.getString("kind")){"expiry"->R.string.kind_expiry;"best_before"->R.string.kind_best;else->R.string.kind_unknown_long}))
@@ -336,6 +410,7 @@ private fun left(item:JSONObject)=ChronoUnit.DAYS.between(LocalDate.now(),LocalD
                             trailingContent={Box{
                                 TextButton(onClick={expanded=!expanded}){Text(if(remaining<0)stringResource(R.string.expired_badge) else if(remaining==0L)stringResource(R.string.today) else stringResource(R.string.days_left,remaining.toInt()),color=color); Spacer(Modifier.width(4.dp));MenuArrow()}
                                 DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
+                                    DropdownMenuItem(text={Text(stringResource(R.string.edit_item))},enabled=!busy,onClick={expanded=false;startEdit(group)})
                                     DropdownMenuItem(text={Text(stringResource(R.string.remove_consumed))},enabled=!busy,onClick={expanded=false;removal=item})
                                 }
                             }})
@@ -374,6 +449,33 @@ private fun left(item:JSONObject)=ChronoUnit.DAYS.between(LocalDate.now(),LocalD
                 val amount=qty.toIntOrNull()?:0;val parsedDate=Dates.manual(expiry,monthOnly);val valid=parsedDate!=null
                 Action(stringResource(if(continuous)R.string.save_next else R.string.save_product),!busy&&name.isNotBlank()&&name.length<=300&&location.length<=100&&valid&&amount in 1..100&&(ean.isBlank()||Dates.valid(ean))){val code=ean;val label=name.trim();val date=requireNotNull(parsedDate).toString();val place=location;val type=kind;val custom=label!=originalName;task({store.add(code,label,date,place,type,amount,custom);ReminderWorker.now(ctx)},{reset();if(continuous)scan("barcode")else screen="home"})};Spacer(Modifier.height(6.dp))
             }
+            "modify"->{Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                val first=editing.firstOrNull()
+                Section(stringResource(R.string.edit_title),first?.getString("name").orEmpty())
+                if(!store.canEdit())PanelCard{Text(stringResource(R.string.edit_needs_server),color=MaterialTheme.colorScheme.error)}
+                PanelCard{Label(stringResource(R.string.step_product));Box{
+                    OutlinedButton(onClick={editPlaceMenu=true},modifier=Modifier.fillMaxWidth()){Text(stringResource(R.string.location_fmt,editLocation));Spacer(Modifier.width(8.dp));MenuArrow()}
+                    DropdownMenu(expanded=editPlaceMenu,onDismissRequest={editPlaceMenu=false}){
+                        val options=(listOf(stringResource(R.string.place_fridge),stringResource(R.string.place_freezer),stringResource(R.string.place_pantry))+places.sorted()+records.map{it.optString("location")}).filter{it.isNotBlank()}.distinct()
+                        options.forEach{place->DropdownMenuItem(text={Text(place)},onClick={choosePlace(place)})}
+                        DropdownMenuItem(text={Text(stringResource(R.string.add_location))},onClick={editPlaceMenu=false;newPlace=""})
+                    }
+                };Field(editQty,{if(it.length<=3)editQty=it},stringResource(R.string.quantity))}
+                PanelCard{Label(stringResource(R.string.step_expiry));Row(verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(checked=editMonthOnly,onCheckedChange={enabled->
+                        val previous=Dates.manual(editExpiry,editMonthOnly)
+                        editMonthOnly=enabled
+                        editExpiry=previous?.let{if(enabled) Dates.digits(it).drop(2) else Dates.digits(it)}.orEmpty()
+                    })
+                    Text(stringResource(R.string.month_only))
+                };ExpiryField(editExpiry,editMonthOnly){editExpiry=it};Secondary(stringResource(R.string.pick_calendar)){val d=Dates.manual(editExpiry,editMonthOnly)?:LocalDate.now();DatePickerDialog(ctx,{_,y,m,day->editMonthOnly=false;editExpiry=Dates.digits(LocalDate.of(y,m+1,day))},d.year,d.monthValue-1,d.dayOfMonth).show()}}
+            }
+                val amount=editQty.toIntOrNull()?:0;val parsedEdit=Dates.manual(editExpiry,editMonthOnly)
+                Action(stringResource(R.string.save_changes),!busy&&editing.isNotEmpty()&&store.canEdit()&&parsedEdit!=null&&amount in 1..100&&editLocation.length<=100){
+                    val seen=editing.first();val ids=editing.map{it.getString("id")};val date=requireNotNull(parsedEdit).toString();val place=editLocation;val n=amount
+                    task({store.edit(seen,ids,date,place,n);ReminderWorker.now(ctx)},{editing=emptyList();screen="home"})
+                };Spacer(Modifier.height(6.dp))
+            }
             "settings"->{Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)){
                 Section(stringResource(R.string.settings),stringResource(R.string.settings_subtitle))
                 PanelCard{Label(stringResource(R.string.app_updates));ReleasePanel(ctx)}
@@ -388,6 +490,16 @@ private fun left(item:JSONObject)=ChronoUnit.DAYS.between(LocalDate.now(),LocalD
                         noticeEnabled=false;status=ctx.getString(R.string.notifications_off)
                     }else enableNotifications()
                 }
+                    if(noticeEnabled){
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Switch(checked=repeatHourly,onCheckedChange={repeatHourly=it;store.prefs.edit().putBoolean("repeatHourly",it).apply();ReminderAlarm.schedule(ctx)})
+                            Spacer(Modifier.width(12.dp));Text(stringResource(R.string.repeat_hourly))
+                        }
+                        Text(stringResource(R.string.repeat_hourly_hint),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.sound_fmt,soundName))
+                        Secondary(stringResource(R.string.choose_sound)){chooseSound()}
+                        Secondary(stringResource(R.string.channel_settings)){openChannelSettings()}
+                    }
                     Text(stringResource(if(batteryFree)R.string.battery_ok else R.string.battery_optimized),color=if(batteryFree)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
                     if(!batteryFree)Secondary(stringResource(R.string.battery_allow)){requestBattery()}
                     if(restricted){Text(stringResource(R.string.background_restricted),color=MaterialTheme.colorScheme.error);Secondary(stringResource(R.string.open_app_settings)){openAppSettings()}}

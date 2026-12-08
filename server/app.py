@@ -294,14 +294,14 @@ class Product(BaseModel):
 
 class Op(BaseModel):
     id: str = Field(min_length=1, max_length=80)
-    action: str = Field(pattern='^(add|delete|product)$')
+    action: str = Field(pattern='^(add|update|delete|product)$')
     item_id: str = Field(min_length=1, max_length=80)
     item: Item | None = None
     product: Product | None = None
 
     @model_validator(mode='after')
     def valid(self):
-        if self.action == 'add' and (not self.item or self.item.id != self.item_id):
+        if self.action in ('add', 'update') and (not self.item or self.item.id != self.item_id):
             raise ValueError('Invalid item_id')
         if self.action == 'product' and (not self.product or self.product.ean != self.item_id):
             raise ValueError('Invalid product')
@@ -469,6 +469,12 @@ def sync(s: Sync, d=Depends(device)):
                 i = op.item
                 c.execute('INSERT OR IGNORE INTO items VALUES(?,?,?,?,?,?,0)',
                           (i.id, i.ean, i.name, i.expiry.isoformat(), i.location, i.kind))
+            elif op.action == 'update':
+                # Only expiry and location change. A consumed item (tombstone) stays
+                # consumed, and an update for an unknown id creates nothing.
+                i = op.item
+                c.execute('UPDATE items SET expiry=?, location=? WHERE id=? AND deleted=0',
+                          (i.expiry.isoformat(), i.location, i.id))
             elif op.action == 'product':
                 p = op.product
                 c.execute('INSERT INTO custom_products VALUES(?,?) ON CONFLICT(ean) DO UPDATE SET name=excluded.name', (p.ean, p.name))
@@ -476,6 +482,8 @@ def sync(s: Sync, d=Depends(device)):
                 # A delete that arrives before its add leaves a tombstone.
                 c.execute("INSERT INTO items VALUES(?, '', '', '1970-01-01', '', 'unknown',1) ON CONFLICT(id) DO UPDATE SET deleted=1", (op.item_id,))
         return {'acked': [o.id for o in s.ops],
+                # Lets the app know which operations this server accepts (0.9.6+: update).
+                'features': ['update'],
                 'removed_products': [r[0] for r in c.execute('SELECT ean FROM removed_custom_products EXCEPT SELECT ean FROM custom_products')],
                 'products': [dict(r) for r in c.execute('SELECT * FROM custom_products')],
                 'items': [dict(r) for r in c.execute('SELECT id,ean,name,expiry,location,kind FROM items WHERE deleted=0 ORDER BY expiry')]}

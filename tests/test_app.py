@@ -36,6 +36,31 @@ def test_shared_inventory():
     assert client.delete('/admin/devices/'+b['id'],headers=hdr).status_code==200
     assert sync(b).status_code==401
     assert client.get('/api/catalog/80025825',headers={'Authorization':'Bearer '+a['token']}).json()['name']=='Panna'
+def test_update_item():
+    a,b=enroll('upd A'),enroll('upd B')
+    item={'id':'upd1','ean':'80025825','name':'Panna','expiry':'2026-12-15','location':'Frigo','kind':'expiry'}
+    r=sync(a,[{'id':'upd-op1','action':'add','item_id':'upd1','item':item}]);assert 'update' in r.json()['features']
+    # Name, EAN and kind in an update are ignored: only expiry and location change.
+    changed=dict(item,expiry='2027-01-31',location='Freezer',name='Altro',ean='',kind='unknown')
+    op={'id':'upd-op2','action':'update','item_id':'upd1','item':changed}
+    expected=dict(item,expiry='2027-01-31',location='Freezer')
+    assert [i for i in sync(a,[op]).json()['items'] if i['id']=='upd1']==[expected]
+    # Idempotent: the same op id is not applied twice, even with other content.
+    assert [i for i in sync(a,[dict(op,item=dict(changed,location='Cantina'))]).json()['items'] if i['id']=='upd1']==[expected]
+    assert [i for i in sync(b).json()['items'] if i['id']=='upd1']==[expected]
+    # A consumed item is not brought back by a late update from another phone.
+    assert sync(b,[{'id':'upd-op3','action':'delete','item_id':'upd1'}]).status_code==200
+    late={'id':'upd-op4','action':'update','item_id':'upd1','item':dict(changed,location='Dispensa')}
+    assert not [i for i in sync(a,[late]).json()['items'] if i['id']=='upd1']
+    # Unknown id: nothing is created.
+    ghost={'id':'upd-op5','action':'update','item_id':'ghost','item':dict(item,id='ghost')}
+    assert not [i for i in sync(a,[ghost]).json()['items'] if i['id']=='ghost']
+    # Malformed updates are refused as a whole batch, before any change.
+    for bad in ({'id':'upd-op6','action':'update','item_id':'upd1'},
+                {'id':'upd-op7','action':'update','item_id':'other','item':item},
+                {'id':'upd-op8','action':'update','item_id':'upd1','item':dict(item,expiry='2027-02-30')},
+                {'id':'upd-op9','action':'update','item_id':'upd1','item':dict(item,location='x'*101)}):
+        assert sync(a,[bad]).status_code==422
 def test_auth_and_csrf():
     assert client.get('/').status_code==200
     assert anon.get('/admin/state').status_code==401

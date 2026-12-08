@@ -41,6 +41,42 @@ object UpdateRules {
         val today = now.toLocalDate().atTime(hour, 0).atZone(now.zone)
         return if (today.isAfter(now)) today else now.toLocalDate().plusDays(1).atTime(hour, 0).atZone(now.zone)
     }
+    /** Notification sounds: only the phone's own (MediaStore, system default in Settings). */
+    fun soundAllowed(scheme: String?, authority: String?) = scheme == "content" && authority in setOf("media", "settings")
+    /** Units shown as one row: same EAN, name, expiry, location and kind. */
+    fun groupKey(ean: String, name: String, expiry: String, location: String, kind: String) =
+        listOf(ean, name, expiry, location, kind).joinToString("\u0000")
+    enum class Notice { NONE, SILENT, ALERT }
+    /**
+     * What to do with the expiry notice. A changed list is posted (silently at night or
+     * after "Enough for today"); the first notice of a day waits for [quietUntil]. With
+     * [repeat] the same list rings again every hour between [quietUntil] and [quietFrom]
+     * until the user snoozes it for the day.
+     */
+    fun notice(changed: Boolean, firstOfDay: Boolean, hour: Int, snoozed: Boolean, repeat: Boolean,
+               sinceLastAlertMs: Long, quietUntil: Int = 8, quietFrom: Int = 22): Notice {
+        val daytime = hour in quietUntil until quietFrom
+        if (changed) {
+            if (firstOfDay && hour < quietUntil) return Notice.NONE
+            return if (snoozed || !daytime) Notice.SILENT else Notice.ALERT
+        }
+        return if (repeat && !snoozed && daytime && sinceLastAlertMs >= REPEAT_MS - 5 * 60_000L) Notice.ALERT else Notice.NONE
+    }
+    const val REPEAT_MS = 3_600_000L
+    /**
+     * Next reminder alarm: the daily one at [hour]:00, or earlier when the hourly
+     * repetition is active: one hour after the last alert, between [quietUntil] and
+     * [quietFrom] of the same day.
+     */
+    fun nextAlarm(now: ZonedDateTime, hour: Int, repeating: Boolean, lastAlertMs: Long,
+                  quietUntil: Int = 8, quietFrom: Int = 22): ZonedDateTime {
+        val daily = nextReminder(now, hour)
+        if (!repeating) return daily
+        val due = java.time.Instant.ofEpochMilli(lastAlertMs + REPEAT_MS).atZone(now.zone)
+        val candidate = if (due.isAfter(now)) due else now.plusMinutes(1)
+        return if (candidate.toLocalDate() == now.toLocalDate() && candidate.hour in quietUntil until quietFrom && candidate.isBefore(daily))
+            candidate else daily
+    }
     /** The first notice of a new day waits until [quietUntil]; changes during the same day do not. */
     fun quiet(hour: Int, quietUntil: Int, previousSignature: String, today: LocalDate) =
         hour < quietUntil && !previousSignature.startsWith(today.toString())

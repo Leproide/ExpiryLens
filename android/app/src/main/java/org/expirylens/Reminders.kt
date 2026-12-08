@@ -16,6 +16,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.*
@@ -29,20 +31,53 @@ class ReminderWorker(context:Context,params:WorkerParameters):Worker(context,par
     override fun doWork():Result {
         ReminderAlarm.schedule(applicationContext)
         val store=Store(applicationContext);val synced=runCatching{store.sync()}.isSuccess
-        return try{notifyDue(applicationContext,store,!synced);if(synced)Result.success()else Result.retry()}finally{store.close()}
+        return try{notifyDue(applicationContext,store,!synced);ReminderAlarm.schedule(applicationContext);if(synced)Result.success()else Result.retry()}finally{store.close()}
     }
     companion object {
         /** No new daily notice before this hour: the 09:00 alarm and later runs post it. */
         private const val QUIET_UNTIL=8
         fun schedule(ctx:Context){WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("expiry-check",ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<ReminderWorker>(15,TimeUnit.MINUTES).build())}
         fun now(ctx:Context){WorkManager.getInstance(ctx).enqueueUniqueWork("expiry-now",ExistingWorkPolicy.APPEND_OR_REPLACE,OneTimeWorkRequestBuilder<ReminderWorker>().build())}
+        private const val BASE_CHANNEL="expiry"
+        private fun settings(ctx:Context)=ctx.getSharedPreferences("settings",Context.MODE_PRIVATE)
+        /** The sound of a channel cannot be changed by the app once created: a new sound means a new channel. */
+        fun channel(ctx:Context)=settings(ctx).getString("channelId",BASE_CHANNEL)?.takeIf{it.isNotBlank()}?:BASE_CHANNEL
         fun ensureChannel(ctx:Context){
-            ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("expiry",ctx.getString(R.string.channel_name),NotificationManager.IMPORTANCE_DEFAULT))
+            val id=channel(ctx);val channel=NotificationChannel(id,ctx.getString(R.string.channel_name),NotificationManager.IMPORTANCE_DEFAULT)
+            if(id!=BASE_CHANNEL){
+                val sound=settings(ctx).getString("channelSound","").orEmpty()
+                if(sound.isEmpty())channel.setSound(null,null)
+                else channel.setSound(Uri.parse(sound),AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            }
+            // On an existing channel only the name is updated: sound and the user's own settings stay.
+            ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+        /**
+         * Only sounds of the phone (MediaStore, or the system default from Settings) or null
+         * for silence. Anything else, such as a file or another app's provider returned by a
+         * third-party picker, is refused.
+         */
+        fun soundAllowed(scheme:String?,authority:String?)=UpdateRules.soundAllowed(scheme,authority)
+        /** New channel with [uri] (null = silent), old one deleted. False when the sound is refused. */
+        @Synchronized fun setSound(ctx:Context,uri:Uri?):Boolean{
+            if(uri!=null && !soundAllowed(uri.scheme,uri.authority))return false
+            val prefs=settings(ctx);val old=channel(ctx)
+            val version=prefs.getInt("channelVersion",0)+1
+            check(prefs.edit().putInt("channelVersion",version).putString("channelId","${BASE_CHANNEL}_$version")
+                .putString("channelSound",uri?.toString().orEmpty()).remove("lastNotice").commit())
+            ensureChannel(ctx)
+            ctx.getSystemService(NotificationManager::class.java).deleteNotificationChannel(old)
+            return true
         }
         fun allowed(ctx:Context):Boolean{
             val nm=ctx.getSystemService(NotificationManager::class.java)
             return (Build.VERSION.SDK_INT<33 || ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) &&
-                nm.areNotificationsEnabled() && nm.getNotificationChannel("expiry")?.importance!=NotificationManager.IMPORTANCE_NONE
+                nm.areNotificationsEnabled() && nm.getNotificationChannel(channel(ctx))?.importance!=NotificationManager.IMPORTANCE_NONE
+        }
+        /** "Enough for today": no more hourly repetitions until tomorrow. */
+        @Synchronized fun snooze(ctx:Context){
+            settings(ctx).edit().putLong("snoozedDay",LocalDate.now().toEpochDay()).apply()
+            ctx.getSystemService(NotificationManager::class.java).cancel(1)
         }
         @Synchronized fun disable(ctx:Context,store:Store){
             store.prefs.edit().putBoolean("remindersEnabled",false).remove("lastNotice").apply()
@@ -56,20 +91,37 @@ class ReminderWorker(context:Context,params:WorkerParameters):Worker(context,par
             val today=LocalDate.now();val days=store.prefs.getInt("days",3)
             val due=store.items().filter{ChronoUnit.DAYS.between(today,LocalDate.parse(it.getString("expiry")))<=days}
             if(due.isEmpty()){nm.cancel(1);store.prefs.edit().remove("lastNotice").apply();return}
-            val signature=today.toString()+due.map{it.getString("id")}.sorted().joinToString(",")+stale
+            // The expiry is part of it: an edited date updates the notice.
+            val signature=today.toString()+due.map{it.getString("id")+"@"+it.getString("expiry")}.sorted().joinToString(",")+stale
             val previous=store.prefs.getString("lastNotice","").orEmpty()
-            if(previous==signature)return
-            // The first notice of a new day waits for the morning instead of ringing at night.
-            if(UpdateRules.quiet(LocalTime.now().hour,QUIET_UNTIL,previous,today))return
+            val now=System.currentTimeMillis()
+            val repeat=store.prefs.getBoolean("repeatHourly",true)
+            val snoozed=store.prefs.getLong("snoozedDay",-1L)==today.toEpochDay()
+            val action=UpdateRules.notice(previous!=signature,!previous.startsWith(today.toString()),LocalTime.now().hour,snoozed,repeat,
+                now-store.prefs.getLong("lastAlert",0L),QUIET_UNTIL)
+            if(action==UpdateRules.Notice.NONE)return
             val text=due.groupBy{it.getString("name")+" · "+it.getString("expiry")}.entries.joinToString("\n"){(k,v)->"${v.size}× $k"}+(if(stale)"\n"+ctx.getString(R.string.stale_note) else "")
             val intent=PendingIntent.getActivity(ctx,0,Intent(ctx,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            nm.notify(1,NotificationCompat.Builder(ctx,"expiry").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(ctx.resources.getQuantityString(R.plurals.products_to_check,due.size,due.size)).setContentText(due.first().getString("name")).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(intent).setAutoCancel(true).setOnlyAlertOnce(true).build());store.prefs.edit().putString("lastNotice",signature).apply()
+            val builder=NotificationCompat.Builder(ctx,channel(ctx)).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(ctx.resources.getQuantityString(R.plurals.products_to_check,due.size,due.size)).setContentText(due.first().getString("name")).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(intent).setAutoCancel(true)
+            if(action==UpdateRules.Notice.SILENT)builder.setSilent(true)
+            // Hourly repetition rings even if the notice is still shown; otherwise only once.
+            else builder.setOnlyAlertOnce(!repeat)
+            if(repeat && !snoozed){
+                val snooze=PendingIntent.getBroadcast(ctx,3,Intent(ctx,ReminderReceiver::class.java).setAction(ReminderAlarm.ACTION_SNOOZE),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                builder.addAction(android.R.drawable.ic_lock_idle_alarm,ctx.getString(R.string.snooze_today),snooze)
+            }
+            nm.notify(1,builder.build())
+            val edit=store.prefs.edit().putString("lastNotice",signature)
+            if(action==UpdateRules.Notice.ALERT)edit.putLong("lastAlert",now)
+            edit.apply()
         }
     }
 }
 
 /**
- * Daily alarm at 09:00 that posts the reminder from the inventory saved on the phone.
+ * Daily alarm at 09:00 (hourly while a repeating notice is open) that posts the reminder
+ * from the inventory saved on the phone.
  * WorkManager jobs wait for Doze maintenance windows and, for an app that is not
  * opened for a while, the network is blocked; an alarm set with setAndAllowWhileIdle
  * still fires (even the "restricted" standby bucket gets one alarm a day) and needs
@@ -78,11 +130,16 @@ class ReminderWorker(context:Context,params:WorkerParameters):Worker(context,par
  */
 object ReminderAlarm {
     const val ACTION="org.expirylens.action.DAILY_REMINDER"
+    const val ACTION_SNOOZE="org.expirylens.action.SNOOZE_TODAY"
     private const val HOUR=9
     private fun pending(ctx:Context)=PendingIntent.getBroadcast(ctx,2,
         Intent(ctx,ReminderReceiver::class.java).setAction(ACTION),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     fun schedule(ctx:Context){
-        val next=UpdateRules.nextReminder(ZonedDateTime.now(),HOUR)
+        // Hourly while a notice of today is open, the option is on and it was not snoozed today.
+        val prefs=ctx.getSharedPreferences("settings",Context.MODE_PRIVATE);val now=ZonedDateTime.now();val today=now.toLocalDate()
+        val repeating=prefs.getBoolean("remindersEnabled",true) && prefs.getBoolean("repeatHourly",true) &&
+            prefs.getLong("snoozedDay",-1L)!=today.toEpochDay() && prefs.getString("lastNotice","").orEmpty().startsWith(today.toString())
+        val next=UpdateRules.nextAlarm(now,HOUR,repeating,prefs.getLong("lastAlert",0L))
         ctx.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,next.toInstant().toEpochMilli(),pending(ctx))
     }
 }
@@ -108,6 +165,7 @@ class ReminderReceiver:BroadcastReceiver(){
                     }
                 }.start()
             }
+            ReminderAlarm.ACTION_SNOOZE->{ReminderWorker.snooze(ctx);ReminderAlarm.schedule(ctx)}
             Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIMEZONE_CHANGED,Intent.ACTION_TIME_CHANGED->{
                 ReminderAlarm.schedule(ctx);ReminderWorker.schedule(ctx)
